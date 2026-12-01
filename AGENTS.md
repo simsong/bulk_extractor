@@ -28,7 +28,14 @@ next action or blocker.
 
 Do not approve or merge a pull request unless explicitly asked.
 
-Delete a local branch once it has merged into `main`. First verify that it is an ancestor of the current `main`; preserve unmerged branches and local files in linked worktrees.
+After a pull request is accepted into `main`, check whether its linked checkout
+and local branch can be removed. First run `git fetch --prune origin`, verify
+that the branch is represented in current `origin/main` (normally with
+`git merge-base --is-ancestor`, while accounting explicitly for squash or
+rebase merges), and confirm its linked worktree has no modified or untracked
+files. Only then run `git worktree remove <path>` and `git branch -d <branch>`.
+Preserve and report dirty, unmerged, or uncertain worktrees; do not force
+routine cleanup.
 
 Do not close GitHub issues. You may validate an issue, record evidence, and recommend closure in a comment, but change an issue's open/closed state only when the repository owner explicitly instructs you to do so.
 
