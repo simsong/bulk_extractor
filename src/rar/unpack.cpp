@@ -819,6 +819,8 @@ bool Unpack::ReadTables()
     else
       if (Number<18)
       {
+        if (I==0)
+          return(false);
         int N;
         if (Number==16)
         {
@@ -830,7 +832,9 @@ bool Unpack::ReadTables()
           N=(fgetbits() >> 9)+11;
           faddbits(7);
         }
-        while (N-- > 0 && I<TableSize)
+        if (N>TableSize-I)
+          N=TableSize-I;
+        while (N-- > 0)
         {
           Table[I]=Table[I-1];
           I++;
@@ -849,8 +853,10 @@ bool Unpack::ReadTables()
           N=(fgetbits() >> 9)+11;
           faddbits(7);
         }
-        while (N-- > 0 && I<TableSize)
-          Table[I++]=0;
+        if (N>TableSize-I)
+          N=TableSize-I;
+        memset(Table+I,0,N);
+        I+=N;
       }
   }
   TablesRead=true;

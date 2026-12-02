@@ -13,6 +13,14 @@ linked from the [historical source map](#historical-source-map).
 
 ## Unreleased
 
+- Stabilize Snap CI tool setup with supported LXD and Snapcraft tracks,
+  bounded installation retries, daemon readiness checks, and failure logs.
+- Bound RAR Huffman table runs before filling them so GCC 15 can compile
+  the decoder with optimization and warnings treated as errors. Reject a
+  previous-length repeat before the first table entry on malformed input.
+- Document safe post-merge removal of linked checkouts and local branches,
+  preserving dirty or unmerged work.
+
 - Use the shared `@simsong-agent` GitHub account for Codex and Claude Code,
   retain their separate commit identities and signing keys, and prohibit
   personal-account fallbacks for agent writes.
