@@ -13,6 +13,14 @@ linked from the [historical source map](#historical-source-map).
 
 ## Unreleased
 
+- The new `decmpfs` and `lzfse` scanners, on by default, decode the files
+  that macOS stores compressed with LZVN or LZFSE (decmpfs types 7, 8, 11
+  and 12) on HFS+ and APFS, and other LZFSE streams. They use Apple's
+  reference decoder, vendored in `src/third_party/lzfse` with the fixes
+  listed in its `VENDORED.md`. `-S decmpfs_max_uncompr_size` and
+  `-S lzfse_max_uncompr_size` limit how much of each file or stream they
+  decode, 256 MiB by default
+  ([#181](https://github.com/simsong/bulk_extractor/issues/181)).
 - Stop the path printer (`-p`) once it has printed the path. For a path
   with a nonzero offset after a decoding step, or with two decoding
   steps, the scanner went on decoding the rest of the 16 KiB that the

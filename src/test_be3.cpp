@@ -1105,6 +1105,101 @@ TEST_CASE("e2e-jpeg-carving-respects-recorder-size-limits", "[end-to-end]") {
     }
 }
 
+/* Run bulk_extractor on an image, decmpfs_apfs.raw by default, and return email.txt. Both decoding
+ * limits are set on every run, because a limit set with -S stays set for the later runs in this process.
+ */
+static std::vector<std::string> decmpfs_e2e_email(const std::vector<std::string> &options,
+                                                 uint32_t decmpfs_max_uncompr_size = 256 * 1024 * 1024,
+                                                 uint32_t lzfse_max_uncompr_size = 256 * 1024 * 1024,
+                                                 const std::filesystem::path &image = test_dir() / "decmpfs_apfs.raw")
+{
+    const std::filesystem::path outdir = NamedTemporaryDirectory();
+    std::vector<std::string> args {"bulk_extractor", notify(),
+                                   "-S", "decmpfs_max_uncompr_size=" + std::to_string(decmpfs_max_uncompr_size),
+                                   "-S", "lzfse_max_uncompr_size=" + std::to_string(lzfse_max_uncompr_size)};
+    args.insert(args.end(), options.begin(), options.end());
+    args.insert(args.end(), {"-1q", "-o", outdir.string(), image.string()});
+    std::vector<const char *> argv;
+    for (const auto &arg : args) {
+        argv.push_back(arg.c_str());
+    }
+    argv.push_back(nullptr);
+    std::stringstream output;
+    REQUIRE(run_be(output, argv.data()) == 0);
+    return getLines(outdir / "email.txt");
+}
+
+static long count_lines(const std::vector<std::string> &lines, const std::string &text)
+{
+    return std::count_if(lines.begin(), lines.end(), [&text](const auto &line) {
+        return line.find(text) != std::string::npos;
+    });
+}
+
+TEST_CASE("e2e-decmpfs", "[end-to-end]") {
+    /* Without scan_decmpfs, scan_lzfse decodes the LZFSE streams of the compressed files too */
+    auto email = decmpfs_e2e_email({"-x", "decmpfs"});
+    REQUIRE(count_lines(email, "-DECMPFS-") == 0);
+    REQUIRE(count_lines(email, "-LZFSE-") == 7);
+
+    /* Both scanners are on by default, and each stream is decoded once */
+    email = decmpfs_e2e_email({});
+    REQUIRE(count_lines(email, "-DECMPFS-") == 12);
+    REQUIRE(count_lines(email, "-LZFSE-") == 2);
+    REQUIRE(requireFeature(email, "485734-LZFSE-1000\tin.the.slack@example.com"));
+    REQUIRE(requireFeature(email, "573440-LZFSE-2500\traw.stream@example.com"));
+}
+
+TEST_CASE("e2e-decmpfs-max-uncompr-size", "[end-to-end]") {
+    /* A fork is decoded up to the limit. t08_lzvn.txt and t12_lzfse.txt are 150000 bytes. */
+    auto email = decmpfs_e2e_email({}, 131072);
+    REQUIRE(requireFeature(email, "393216-DECMPFS-65524\tchunk.boundary@example.com"));
+    REQUIRE(requireFeature(email, "495616-DECMPFS-80000\ttype12.chunk1@example.com"));
+    REQUIRE(count_lines(email, "-DECMPFS-140000\t") == 0);
+    /* scan_lzfse decodes the LZFSE chunks past the limit on their own */
+    REQUIRE(requireFeature(email, "499949-LZFSE-8928\ttype12.chunk2@example.com"));
+
+    /* Inline data must decode to the size in the attribute, so a file over the limit is skipped:
+     * t07_lzvn.txt is 3000 bytes and t07_stored.txt 600. t12_lzfse.txt's first address is at 10000. */
+    email = decmpfs_e2e_email({}, 2999);
+    REQUIRE(count_lines(email, "380928-DECMPFS-") == 0);
+    REQUIRE(requireFeature(email, "389120-DECMPFS-200\ttype7.stored@example.com"));
+    REQUIRE(count_lines(email, "495616-DECMPFS-") == 0);
+
+    email = decmpfs_e2e_email({});      // and back to the default, for the tests after
+    REQUIRE(count_lines(email, "-DECMPFS-140000\t") == 2);
+}
+
+TEST_CASE("e2e-lzfse-max-uncompr-size", "[end-to-end]") {
+    /* A stream is decoded up to the limit. raw_stream.lzfse decodes to 5000 bytes, with an address at 2500. */
+    auto email = decmpfs_e2e_email({}, 256 * 1024 * 1024, 3000);
+    REQUIRE(requireFeature(email, "573440-LZFSE-2500\traw.stream@example.com"));
+    email = decmpfs_e2e_email({}, 256 * 1024 * 1024, 2505);
+    REQUIRE(count_lines(email, "573440-LZFSE-") == 0);
+
+    email = decmpfs_e2e_email({});      // and back to the default, for the tests after
+    REQUIRE(requireFeature(email, "573440-LZFSE-2500\traw.stream@example.com"));
+}
+
+TEST_CASE("e2e-lzfse-stored-block-over-limit", "[end-to-end]") {
+    /* A stream whose first block is stored and alone fills lzfse_max_uncompr_size would decode to a copy
+     * of bytes that are scanned anyway, so it is not decoded. The input is one stored block of 6000
+     * bytes with an address at 100, and the end of the stream. */
+    const auto input = NamedTemporaryDirectory() / "stored.raw";
+    std::string data(6000, ' ');
+    const std::string address = "stored.block@example.com";
+    data.replace(100, address.size(), address);
+    std::ofstream input_file(input, std::ios::binary);
+    input_file << "bvx-" << std::string("\x70\x17\x00\x00", 4) << data << "bvx$";
+    input_file.close();
+
+    auto email = decmpfs_e2e_email({}, 256 * 1024 * 1024, 4096, input);
+    REQUIRE(requireFeature(email, "108\tstored.block@example.com"));
+    REQUIRE(count_lines(email, "-LZFSE-") == 0);
+    email = decmpfs_e2e_email({}, 256 * 1024 * 1024, 256 * 1024 * 1024, input);    // and back to the default
+    REQUIRE(requireFeature(email, "0-LZFSE-100\tstored.block@example.com"));
+}
+
 
 
 TEST_CASE("e2e-email_test", "[end-to-end]") {
@@ -1379,4 +1474,32 @@ TEST_CASE("path-printer-stops-after-printing", "[path_printer]") {
     /* Two gzip streams that each hold test_hello.gz, and two gzip steps */
     const std::string nested = gzip_compress(gzip);
     REQUIRE( print_path(nested + nested, "0-GZIP-0-GZIP-0/r") == "16\r\nhello@world.com\n" );
+}
+
+TEST_CASE("path-printer-decmpfs", "[path_printer]") {
+    scanner_config sc;
+    sc.input_fname = test_dir() / "decmpfs_apfs.raw";
+    sc.enable_all_scanners();
+    sc.allow_recurse = true;
+    /* A limit set by an earlier test stays set, so set both, as decmpfs_e2e_email() does */
+    sc.set_config("decmpfs_max_uncompr_size", std::to_string(256 * 1024 * 1024));
+    sc.set_config("lzfse_max_uncompr_size", std::to_string(256 * 1024 * 1024));
+
+    scanner_set ss(sc, feature_recorder_set::flags_disabled(), nullptr);
+    ss.add_scanners(scanners_builtin);
+    ss.apply_scanner_commands();
+
+    auto reader = image_process::open( sc.input_fname, false, 65536, 65536 );
+    std::stringstream str;
+    class path_printer pp(ss, reader.get(), str);
+    for (const auto &[path, printed] : std::vector<std::pair<std::string, std::string>>{
+             {"380928-DECMPFS-1000:22/r", "22\r\ntype7.lzvn@example.com"},        // type 7
+             {"483328-DECMPFS-9000:23/r", "23\r\ntype8.slack@example.com"},       // type 8
+             {"487424-DECMPFS-1000:24/r", "24\r\ntype11.lzfse@example.com"},      // type 11
+             {"495616-DECMPFS-140000:25/r", "25\r\ntype12.chunk2@example.com"},   // type 12, in its third chunk
+             {"485734-LZFSE-1000:24/r", "24\r\nin.the.slack@example.com"}}) {     // the stream in t08_slack.txt's slack
+        str.str("");
+        pp.process_path(path);
+        REQUIRE(str.str() == printed);
+    }
 }

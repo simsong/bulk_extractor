@@ -8,6 +8,7 @@ include be20_api/dfxml_cpp/src/Makefile.defs
 EXTRA_DIST = .gitignore scan_headers.flex scan_httpheader_lg.cpp $(AUTO_EXTRA_DIST) $(AUTO_TESTS_DIST) \
 	$(BE20_API_EXTRA_DIST) \
 	third_party/spdlog \
+	third_party/lzfse/LICENSE \
 	be20_api/tests/unilang.htm \
 	be20_api/tests/unilang8.htm
 
@@ -84,6 +85,18 @@ lightgrep_scanners = \
 	scan_email_lg.cpp \
 	scan_gps_lg.cpp
 
+# Apple's reference LZFSE decoder, used by scan_decmpfs and scan_lzfse (third_party/lzfse/VENDORED.md)
+lzfse_decoder = \
+	lzfse_decoder.c lzfse_decoder.h \
+	third_party/lzfse/lzfse.h \
+	third_party/lzfse/lzfse_decode_base.c \
+	third_party/lzfse/lzfse_fse.c \
+	third_party/lzfse/lzfse_fse.h \
+	third_party/lzfse/lzfse_internal.h \
+	third_party/lzfse/lzfse_tunables.h \
+	third_party/lzfse/lzvn_decode_base.c \
+	third_party/lzfse/lzvn_decode_base.h
+
 # scanners_builtin are the scanners that are compiled into the binary
 
 scanners_builtin = \
@@ -91,6 +104,7 @@ scanners_builtin = \
 	scan_aes.cpp scan_aes.h \
 	scan_base64.cpp scan_base64.h \
 	scan_ccns2.cpp scan_ccns2.h \
+	scan_decmpfs.cpp scan_decmpfs.h \
 	scan_elf.cpp \
 	scan_evtx.cpp \
 	scan_exif.cpp scan_exif.h exif_reader.cpp exif_reader.h exif_entry.h exif_entry.cpp jpeg_validator.h \
@@ -102,6 +116,7 @@ scanners_builtin = \
 	scan_httplogs.cpp \
 	scan_json.cpp \
 	scan_kml.cpp \
+	scan_lzfse.cpp $(lzfse_decoder) \
 	scan_msxml.cpp scan_msxml.h \
 	scan_net.cpp scan_net.h \
 	scan_ntfsindx.cpp \
