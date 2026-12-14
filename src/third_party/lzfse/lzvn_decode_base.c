@@ -425,12 +425,13 @@ copy_literal_and_match:
   //  and destination pointers by the number of literal bytes.
   PTR_LEN_INC(dst_ptr, dst_len, L);
   PTR_LEN_INC(src_ptr, src_len, L);
+copy_match:
   //  Check if the match distance is valid; matches must not reference
   //  bytes that preceed the start of the output buffer, nor can the match
-  //  distance be zero.
+  //  distance be zero. This includes the matches that reuse the previous
+  //  distance (sml_m, lrg_m), which is zero at the start of a stream.
   if (D > dst_ptr - state->dst_begin || D == 0)
     goto invalid_match_distance;
-copy_match:
   //  Now we copy the match from dst_ptr - D to dst_ptr. It is important to keep
   //  in mind that we may have D < M, in which case the source and destination
   //  windows overlap in the copy. The semantics of the match copy are *not*
@@ -448,20 +449,23 @@ copy_match:
     //  copies. The last of these may slop over the intended end of
     //  the match, but this is OK because we know we have a safety bound
     //  away from the end of the destination buffer.
+    const unsigned char *match = dst_ptr - D;
     for (size_t i = 0; i < M; i += 8)
-      store8(&dst_ptr[i], load8(&dst_ptr[i - D]));
+      store8(&dst_ptr[i], load8(&match[i]));
   } else if (M <= dst_len) {
     //  Either the match distance is too small, or we are too close to
     //  the end of the buffer to safely use eight byte copies. Fall back
     //  on a simple byte-by-byte implementation.
+    const unsigned char *match = dst_ptr - D;
     for (size_t i = 0; i < M; ++i)
-      dst_ptr[i] = dst_ptr[i - D];
+      dst_ptr[i] = match[i];
   } else {
     // Destination truncated: fill DST, and store partial match
 
     // Copy partial match
+    const unsigned char *match = dst_ptr - D;
     for (size_t i = 0; i < dst_len; ++i)
-      dst_ptr[i] = dst_ptr[i - D];
+      dst_ptr[i] = match[i];
     // Save state
     state->src = src_ptr;
     state->dst = dst_ptr + dst_len;

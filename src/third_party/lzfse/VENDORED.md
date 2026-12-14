@@ -14,4 +14,27 @@ Only the files the decoder needs are copied: `lzfse.h`, `lzfse_internal.h`,
 the command-line tool and `lzfse_decode.c` (`lzfse_decode_buffer()`, which
 `src/lzfse_decoder.c` does not use) are left out.
 
-The files are unchanged.
+## Local changes
+
+- `lzfse_fse.h`, `fse_in_checked_flush64()`: return before the refill when no
+  bits are needed. Otherwise the 8-byte load reads one byte past the end of the
+  input. This is the change in upstream pull request 66 (open, not merged).
+- `lzvn_decode_base.c`, `lzvn_decode()`: check the distance of every match.
+  The opcodes `sml_m` and `lrg_m`, which reuse the previous match distance,
+  skipped the check, and that distance is 0 until a match gives one (literals
+  do not), so data whose first match was one of them "decoded" to whatever was
+  in the output buffer before. Such data now does not decode. The upstream
+  encoder never writes it: it uses these opcodes only for a match at the
+  previous distance, and its first match has none.
+- `lzfse_decode_base.c`, `lzfse_decode_lmd()`, and `lzvn_decode_base.c`,
+  `lzvn_decode()`: the match copies index the output as `dst[i - D]` with an
+  unsigned `i`, which wraps below zero when `i < D`. That is an undefined
+  pointer overflow, which UBSan reports on ordinary data (upstream issue 53,
+  for the first file, which its reporter closed with no change upstream). The
+  copies now read from a pointer to the start of the match, in the same order,
+  so overlapping matches still repeat the bytes as before.
+
+Only the second change can change what decodes, and only for data whose first
+match is an `sml_m` or `lrg_m`.
+
+To see the changes, compare this directory with the upstream revision above.
