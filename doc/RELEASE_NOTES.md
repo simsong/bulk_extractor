@@ -18,6 +18,10 @@ linked from the [historical source map](#historical-source-map).
 - Bound RAR Huffman table runs before filling them so GCC 15 can compile
   the decoder with optimization and warnings treated as errors. Reject a
   previous-length repeat before the first table entry on malformed input.
+- Print the path in the path printer's interactive (`-p -`) and HTTP
+  (`-p -http`) modes. Since 2.0.0 they printed nothing for a path, so
+  `python/be_image_reader.py`, which uses `-p -http`, never got an answer
+  ([#700](https://github.com/simsong/bulk_extractor/issues/700)).
 - Document safe post-merge removal of linked checkouts and local branches,
   preserving dirty or unmerged work.
 

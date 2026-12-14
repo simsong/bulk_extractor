@@ -279,6 +279,8 @@ void path_printer::process_interactive(std::istream &is)
         PrintOptions po;
         po.print_mode = PrintOptions::MODE_HEX;
         display_path(path, po);
+        out << os.str();
+        os.str(std::string());
     };
     return;
 }
@@ -324,5 +326,7 @@ void path_printer::process_http(std::istream &is)
 
         /* Ready to go with path and options */
         display_path(p2, po);
+        out << os.str();
+        os.str(std::string());
     }
 }
