@@ -736,7 +736,7 @@ ssize_t sbuf_t::findbin(const uint8_t* b2, size_t buflen, size_t start ) const
             if ( buf[loc + i] != b2[i]) break;
             if ( i==buflen-1 ) return loc;  // reached end of buffer
         }
-        start = loc + 1; // advance to character after found character
+        start = loc; // the loop's start++ moves to the character after the found one
     }
     return -1;
 }
