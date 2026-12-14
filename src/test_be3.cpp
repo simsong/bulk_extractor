@@ -34,6 +34,16 @@
 #include <sstream>
 #include <vector>
 
+/* These are to eliminate compiler warnings */
+#define ZLIB_CONST
+#ifdef HAVE_DIAGNOSTIC_UNDEF
+#  pragma GCC diagnostic ignored "-Wundef"
+#endif
+#ifdef HAVE_DIAGNOSTIC_CAST_QUAL
+#  pragma GCC diagnostic ignored "-Wcast-qual"
+#endif
+#include <zlib.h>
+
 #include "be20_api/catch.hpp"
 
 #include "dfxml_cpp/src/dfxml_writer.h"
@@ -1320,4 +1330,53 @@ TEST_CASE("path-printer1", "[path_printer]") {
 
     pp.process_path("512-GZIP-2/r");    // create a hex dump with a different path and the /r
     REQUIRE( str.str() == "14\r\nllo@world.com\n" );
+}
+
+/* Compress data into one gzip stream */
+static std::string gzip_compress(const std::string &data)
+{
+    z_stream zs {};
+    REQUIRE(deflateInit2(&zs, Z_DEFAULT_COMPRESSION, Z_DEFLATED, 15 + 16, 8, Z_DEFAULT_STRATEGY) == Z_OK);
+    std::string out(deflateBound(&zs, data.size()), '\0');
+    zs.next_in = reinterpret_cast<const Bytef *>(data.data());
+    zs.avail_in = static_cast<uInt>(data.size());
+    zs.next_out = reinterpret_cast<Bytef *>(out.data());
+    zs.avail_out = static_cast<uInt>(out.size());
+    REQUIRE(deflate(&zs, Z_FINISH) == Z_STREAM_END);
+    out.resize(zs.total_out);
+    deflateEnd(&zs);
+    return out;
+}
+
+TEST_CASE("path-printer-stops-after-printing", "[path_printer]") {
+    /* A path is printed once, although the gzip scanner would go on to decode and print the second stream */
+    const auto print_path = [](const std::string &data, const std::string &path) {
+        const auto input = NamedTemporaryDirectory() / "input.raw";
+        std::ofstream input_file(input, std::ios::binary);
+        input_file.write(data.data(), data.size());
+        input_file.close();
+
+        scanner_config sc;
+        sc.input_fname = input;
+        sc.enable_all_scanners();
+        sc.allow_recurse = true;
+
+        scanner_set ss(sc, feature_recorder_set::flags_disabled(), nullptr);
+        ss.add_scanners(scanners_builtin);
+        ss.apply_scanner_commands();
+
+        auto reader = image_process::open( sc.input_fname, false, 65536, 65536 );
+        std::stringstream str;
+        class path_printer pp(ss, reader.get(), str);
+        pp.process_path(path);
+        return str.str();
+    };
+    std::ifstream gzip_file(test_dir() / "test_hello.gz", std::ios::binary);
+    const std::string gzip((std::istreambuf_iterator<char>(gzip_file)),
+                           std::istreambuf_iterator<char>());
+    /* Two copies of test_hello.gz, and an offset after the gzip step */
+    REQUIRE( print_path(gzip + gzip, "0-GZIP-2/r") == "14\r\nllo@world.com\n" );
+    /* Two gzip streams that each hold test_hello.gz, and two gzip steps */
+    const std::string nested = gzip_compress(gzip);
+    REQUIRE( print_path(nested + nested, "0-GZIP-0-GZIP-0/r") == "16\r\nhello@world.com\n" );
 }
