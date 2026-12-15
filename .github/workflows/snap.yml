@@ -45,17 +45,64 @@ jobs:
         with:
           ref: ${{ inputs.ref || github.ref }}
 
+      - name: Prepare Snap build tools
+        timeout-minutes: 25
+        shell: bash
+        run: |
+          set -euo pipefail
+          for tool in snap timeout curl jq; do command -v "$tool"; done
+          install_snap() {
+            local name=$1 channel=$2 operation=install change attempt status tracking state
+            shift 2
+            if snap list "$name" >/dev/null 2>&1; then operation=refresh; fi
+            for attempt in 1 2 3; do
+              echo "Installing $name from $channel (attempt $attempt/3)"
+              if change=$(timeout --kill-after=30s 2m sudo snap "$operation" "$name" --channel="$channel" --no-wait "$@"); then
+                if [[ "$change" =~ ^[0-9]+$ ]]; then
+                  if ! timeout --kill-after=30s 5m sudo snap watch "$change"; then
+                    sudo snap tasks "$change" || true
+                    timeout 30s sudo snap abort "$change" || true
+                    timeout --kill-after=30s 1m sudo snap watch "$change" || true
+                    state=$(sudo curl --fail --silent --show-error --max-time 10 \
+                      --unix-socket /run/snapd.socket "http://localhost/v2/changes/$change" | \
+                      jq -r 'if .result.ready then .result.status else "pending" end')
+                    # A timed-out watch can race a successful installation.
+                    if [[ "$state" == Done ]]; then return 0; fi
+                    # Never race a retry against an unfinished daemon operation.
+                    if [[ "$state" == pending ]]; then return 1; fi
+                  else
+                    return 0
+                  fi
+                else
+                  # An already-current refresh can succeed without a change ID.
+                  tracking=$(snap list "$name" | awk 'NR==2 {print $4}')
+                  if [[ "$tracking" == "$channel" ]]; then return 0; fi
+                  return 1
+                fi
+              else
+                status=$?
+                # A timed-out submission might have queued an unknown change.
+                if [[ "$status" == 124 || "$status" == 137 ]]; then return 1; fi
+              fi
+              if [[ "$attempt" != 3 ]]; then sleep "$((attempt * 15))"; fi
+            done
+            return 1
+          }
+          timeout --kill-after=30s 2m sudo snap wait system seed.loaded
+          sudo groupadd --force --system lxd
+          sudo usermod --append --groups lxd "$USER"
+          install_snap lxd 5.21/stable
+          timeout --kill-after=30s 2m sudo lxd waitready --timeout=90
+          timeout --kill-after=30s 2m sudo lxd init --auto
+          sudo iptables -P FORWARD ACCEPT
+          install_snap snapcraft 8.x/stable --classic
+          snap list lxd snapcraft
+
       - name: Build snap
         id: snap
         shell: bash
         run: |
           set -euo pipefail
-          sudo groupadd --force --system lxd
-          sudo usermod --append --groups lxd "$USER"
-          sudo snap install lxd
-          sudo lxd init --auto
-          sudo iptables -P FORWARD ACCEPT
-          sudo snap install snapcraft --classic
           export SNAPCRAFT_BUILD_ENVIRONMENT=lxd
           export SNAPCRAFT_BUILD_INFO=1
           export SNAPCRAFT_IMAGE_INFO="{\"build_url\":\"${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}\"}"
@@ -75,6 +122,15 @@ jobs:
           cp src/tests/1mb_fat32.dmg "$image"
           snap run bulk-extractor -0q -o "$output" "$image"
           test -s "$output/report.xml"
+
+      - name: Diagnose Snap or LXD failure
+        if: failure()
+        timeout-minutes: 2
+        run: |
+          snap version || true
+          snap changes || true
+          snap list || true
+          sudo journalctl --no-pager -n 100 -u snapd -u snap.lxd.daemon || true
 
       - name: Upload snap
         uses: actions/upload-artifact@v7

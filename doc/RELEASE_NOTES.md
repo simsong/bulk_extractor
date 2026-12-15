@@ -11,6 +11,40 @@ The historical roadmaps were planning documents, not release records. Their
 relevant context is incorporated below; preserved, commit-specific copies are
 linked from the [historical source map](#historical-source-map).
 
+## Unreleased
+
+- Stop the path printer (`-p`) once it has printed the path. For a path
+  with a nonzero offset after a decoding step, or with two decoding
+  steps, the scanner went on decoding the rest of the 16 KiB that the
+  path printer read, and the path printer printed the same offset in
+  each later object. When one of them was too short for the offset, `-p`
+  failed with an error and printed nothing.
+- Stabilize Snap CI tool setup with supported LXD and Snapcraft tracks,
+  bounded installation retries, daemon readiness checks, and failure logs.
+- Bound RAR Huffman table runs before filling them so GCC 15 can compile
+  the decoder with optimization and warnings treated as errors. Reject a
+  previous-length repeat before the first table entry on malformed input.
+- Print the path in the path printer's interactive (`-p -`) and HTTP
+  (`-p -http`) modes. Since 2.0.0 they printed nothing for a path, so
+  `python/be_image_reader.py`, which uses `-p -http`, never got an answer
+  ([#700](https://github.com/simsong/bulk_extractor/issues/700)).
+- Document safe post-merge removal of linked checkouts and local branches,
+  preserving dirty or unmerged work.
+- Fix `sbuf_t::findbin()` and `sbuf_t::find(const char *)`, which skipped
+  the byte after a failed candidate, so they missed a match that started
+  there: `find("ab")` found nothing in `aab`, and scan_vcard missed a vCard
+  with an extra `B` in front of it
+  ([#699](https://github.com/simsong/bulk_extractor/issues/699)).
+
+- Use the shared `@simsong-agent` GitHub account for Codex and Claude Code,
+  retain their separate commit identities and signing keys, and prohibit
+  personal-account fallbacks for agent writes.
+
+- Standardize the agent PR workflow as `pr-to-ready`, retain
+  `codex-to-complete` and `codex-to-ready` aliases, and add shared
+  Codex, Claude, and Copilot implementer/reviewer instructions.
+
+
 ## 2.2.0 (release preparation)
 
 **Status:** The source version is `2.2.0`. Publication remains pending the
@@ -130,6 +164,11 @@ through the project's normal pull-request and CI process.
 - Hardened the bundled RAR PPM decoder's dictionary-copy boundary handling,
   preventing a malformed archive from writing past its ring buffer
   (fixes CVE-2026-24857; [#601](https://github.com/simsong/bulk_extractor/issues/601)).
+- Resolved two Coverity findings: RAR age subtraction now remains in signed
+  64-bit arithmetic (CID 655320), and restart moves the archived report path
+  into its result instead of copying it (CID 655322)
+  ([PR #689](https://github.com/simsong/bulk_extractor/pull/689),
+  [PR #690](https://github.com/simsong/bulk_extractor/pull/690)).
 - Email extraction now accepts syntactically valid two-to-63-character TLDs,
   including current TLDs such as `.solutions`, without requiring a stale
   scanner-specific allow-list ([#586](https://github.com/simsong/bulk_extractor/issues/586)).

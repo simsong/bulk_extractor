@@ -60,6 +60,39 @@
 #ifdef USE_RAR
 class RarUnpackTest {
   public:
+    static void table_run(unsigned int symbol, unsigned int count, unsigned int remaining)
+    {
+        ComprDataIO io;
+        Unpack unpack(&io);
+        size_t bits = 0;
+        const auto append = [&](unsigned int value, unsigned int width) {
+            for (unsigned int bit = width; bit > 0; --bit, ++bits)
+                unpack.InBuf[bits / 8] |= ((value >> (bit - 1)) & 1) << (7 - bits % 8);
+        };
+        append(0, 2);  // LZ block with a fresh previous table.
+        for (unsigned int i = 0; i < BC; ++i)
+            append(5, 4);  // All 20 symbols have their five-bit canonical codes.
+
+        const bool repeat = symbol < 18;
+        const unsigned int prefix = HUFF_TABLE_SIZE - remaining;
+        for (unsigned int i = 0; i < prefix; ++i)
+            append(repeat && i + 1 == prefix ? 7 : 0, 5);
+        append(symbol, 5);
+        append(count - (symbol % 2 == 0 ? 3 : 11), symbol % 2 == 0 ? 3 : 7);
+
+        unpack.ReadTop = BitInput::MAX_SIZE;  // Padded input avoids a refill.
+        if (repeat && prefix == 0) {
+            REQUIRE_FALSE(unpack.ReadTables());
+            REQUIRE_FALSE(unpack.TablesRead);
+            return;
+        }
+        REQUIRE(unpack.ReadTables());
+        REQUIRE(unpack.TablesRead);
+        REQUIRE(static_cast<size_t>(unpack.InAddr * 8 + unpack.InBit) == bits);
+        for (unsigned int i = 0; i < HUFF_TABLE_SIZE; ++i)
+            REQUIRE(unpack.UnpOldTable[i] == (repeat && i + 1 >= prefix ? 7 : 0));
+    }
+
     static void copy_across_window_boundary()
     {
         constexpr byte canary = 0x5a;
@@ -90,6 +123,25 @@ TEST_CASE("RAR filename decoding accepts an empty destination", "[rar]")
 {
     EncodeFileName decoder;
     decoder.Decode(nullptr, nullptr, 0, nullptr, 0);
+}
+
+TEST_CASE("RAR Huffman runs stop at the table boundary", "[rar]")
+{
+    for (unsigned int symbol = 16; symbol <= 19; ++symbol) {
+        for (const unsigned int count : {symbol % 2 == 0 ? 3U : 11U,
+                                         symbol % 2 == 0 ? 10U : 138U}) {
+            for (const unsigned int remaining : {1U, count - 1, count})
+                RarUnpackTest::table_run(symbol, count, remaining);
+        }
+    }
+    // The GCC 15 diagnostic concerns an optimized write with 20 entries left.
+    RarUnpackTest::table_run(19, 138, 20);
+}
+
+TEST_CASE("RAR Huffman repeats require a preceding entry", "[rar]")
+{
+    RarUnpackTest::table_run(16, 3, HUFF_TABLE_SIZE);
+    RarUnpackTest::table_run(17, 138, HUFF_TABLE_SIZE);
 }
 #endif
 
