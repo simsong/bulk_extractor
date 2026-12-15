@@ -155,6 +155,8 @@ void path_printer::process_sp(const scanner_params &sp) const
             scanner_params sp2(sp, child, new_path);
             process_sp( sp2 );
         } catch (path_printer_finished &e) {
+            delete child;
+            throw;                      // stop the scanner that decoded sp.sbuf too
         }
         delete child;
 	return;
@@ -174,7 +176,8 @@ void path_printer::process_sp(const scanner_params &sp) const
         scanner_params sp2(sp, child, new_path);
         (*s)(sp2);
     } catch (path_printer_finished &e) {
-        // nothing to do after printing is finished!
+        delete child;
+        throw;                          // and the scanners that decoded the buffers that contain this one
     }
     delete child;
 }

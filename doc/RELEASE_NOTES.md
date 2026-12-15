@@ -13,6 +13,12 @@ linked from the [historical source map](#historical-source-map).
 
 ## Unreleased
 
+- Stop the path printer (`-p`) once it has printed the path. For a path
+  with a nonzero offset after a decoding step, or with two decoding
+  steps, the scanner went on decoding the rest of the 16 KiB that the
+  path printer read, and the path printer printed the same offset in
+  each later object. When one of them was too short for the offset, `-p`
+  failed with an error and printed nothing.
 - Stabilize Snap CI tool setup with supported LXD and Snapcraft tracks,
   bounded installation retries, daemon readiness checks, and failure logs.
 - Bound RAR Huffman table runs before filling them so GCC 15 can compile
