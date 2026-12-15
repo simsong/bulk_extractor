@@ -1300,6 +1300,38 @@ TEST_CASE("image_process short EWF read", "[phase1]") {
 /****************************************************************
  ** Test the path printer
  **/
+TEST_CASE("path-printer-interactive-and-http", "[path_printer]") {
+    scanner_config sc;
+    sc.input_fname = test_dir() / "test_hello.512b.gz";
+    sc.enable_all_scanners();
+    sc.allow_recurse = true;
+
+    scanner_set ss(sc, feature_recorder_set::flags_disabled(), nullptr);
+    ss.add_scanners(scanners_builtin);
+    ss.apply_scanner_commands();
+
+    auto reader = image_process::open( sc.input_fname, false, 65536, 65536 );
+    std::stringstream str;
+    class path_printer pp(ss, reader.get(), str);
+
+    std::istringstream interactive("512-GZIP-0\n.\n");
+    pp.process_interactive(interactive);
+    REQUIRE(str.str() == "Path Interactive Mode: (enter '.' to abort)\n"
+                         "0000: 6865 6c6c 6f40 776f 726c 642e 636f 6d0a hello@world.com.\n");
+    str.str("");
+
+    // The 501 at the end is the answer to the end of the input.
+    std::istringstream http("GET 512-GZIP-0 HTTP/1.1\r\nRange: bytes=0-15\r\n\r\n");
+    pp.process_http(http);
+    REQUIRE(str.str() == "Content-Length: 16\r\n"
+                         "Content-Range: bytes 0-15\r\n"
+                         "X-Range-Available: bytes 0-15\r\n"
+                         "\r\n"
+                         "hello@world.com\n"
+                         "HTTP/1.1 501 Method not implemented\r\n"
+                         "\r\n");
+}
+
 TEST_CASE("path-printer1", "[path_printer]") {
     scanner_config sc;
     sc.input_fname = test_dir() / "test_hello.512b.gz";
