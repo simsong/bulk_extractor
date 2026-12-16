@@ -15,10 +15,11 @@
 #include "third_party/lzfse/lzvn_decode_base.h"
 
 int lzfse_decoder_lzfse(const uint8_t *src, size_t src_size, uint8_t *dst, size_t dst_size,
-                        size_t *src_used, size_t *dst_used)
+                        size_t *src_used, size_t *dst_used, uint64_t *symbols)
 {
     *src_used = 0;
     *dst_used = 0;
+    *symbols = 0;
     /* lzfse_decode() needs a zeroed state, which is too large (about 46 KiB) for a thread's stack */
     lzfse_decoder_state *s = calloc(1, sizeof(*s));
     if (s == NULL) {
@@ -33,12 +34,14 @@ int lzfse_decoder_lzfse(const uint8_t *src, size_t src_size, uint8_t *dst, size_
     int status = lzfse_decode(s);
     *src_used = (size_t)(s->src - src);
     *dst_used = (size_t)(s->dst - dst);
+    *symbols = s->n_symbols;
     free(s);
     switch (status) {
     case LZFSE_STATUS_OK:        return LZFSE_DECODER_OK;
     /* lzfse_decode() also returns DST_FULL when an LZVN block stops early, on invalid
      * or cut-off data, as if it needed more output space to go on */
     case LZFSE_STATUS_DST_FULL:  return *dst_used == dst_size ? LZFSE_DECODER_DST_FULL : LZFSE_DECODER_ERROR;
+    case LZFSE_STATUS_TOO_MANY_SYMBOLS: return LZFSE_DECODER_DST_FULL;
     case LZFSE_STATUS_SRC_EMPTY: return LZFSE_DECODER_SRC_EMPTY;
     default:                     return LZFSE_DECODER_ERROR;
     }

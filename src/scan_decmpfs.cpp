@@ -33,6 +33,7 @@
 
 namespace {
 uint32_t decmpfs_max_uncompr_size = 256 * 1024 * 1024; // don't decode more of a file than this
+uint64_t decmpfs_max_uncompr_total = 1024 * 1024 * 1024; // once this much was decoded in a buffer, stop
 
 const size_t HEADER_SIZE = 16;
 const size_t MAX_XATTR_SIZE = 3802;          // MAX_DECMPFS_XATTR_SIZE in xnu's decmpfs.h
@@ -66,11 +67,13 @@ void add_range(ranges_t *used, size_t start, size_t end)
 
 /* Decode one inline value or chunk from src (src_size bytes) into dst (dst_size bytes).
  * If exact is true, it must decode to exactly dst_size bytes.
- * Returns the number of bytes written, or 0 if it does not decode, and sets
- * *src_used to the number of input bytes it used.
+ * Returns the number of bytes written, or 0 if it does not decode. Sets *src_used
+ * to the number of input bytes it used. Adds what was decoded to *total, also if
+ * it does not decode: the bytes written, or the bytes read or the symbols
+ * (literals and matches) if there are more.
  */
 size_t decode_unit(bool lzvn, const uint8_t *src, size_t src_size, uint8_t *dst, size_t dst_size, bool exact,
-                   size_t *src_used)
+                   size_t *src_used, uint64_t *total)
 {
     *src_used = 0;
     if (src_size == 0) {
@@ -84,14 +87,17 @@ size_t decode_unit(bool lzvn, const uint8_t *src, size_t src_size, uint8_t *dst,
         }
         memcpy(dst, src + 1, n);
         *src_used = 1 + n;
+        *total += n;
         return n;
     }
     size_t dst_used = 0;
+    uint64_t symbols = 0;               // LZFSE only
     const int status = lzvn ? lzfse_decoder_lzvn(src, src_size, dst, dst_size, src_used, &dst_used)
-                            : lzfse_decoder_lzfse(src, src_size, dst, dst_size, src_used, &dst_used);
+                            : lzfse_decoder_lzfse(src, src_size, dst, dst_size, src_used, &dst_used, &symbols);
     if (status == LZFSE_DECODER_NOMEM) {
         throw std::bad_alloc();
     }
+    *total += std::max<uint64_t>({*src_used, dst_used, symbols});
     if (status != LZFSE_DECODER_OK || dst_used == 0 || (exact && dst_used != dst_size)) {
         return 0;
     }
@@ -101,7 +107,7 @@ size_t decode_unit(bool lzvn, const uint8_t *src, size_t src_size, uint8_t *dst,
 /* A decmpfs attribute with inline data at pos: decode it and pass it to found.
  * Returns the number of bytes used, or 0.
  */
-size_t decode_attribute(const sbuf_t &sbuf, size_t pos, const found_t &found, ranges_t *used)
+size_t decode_attribute(const sbuf_t &sbuf, size_t pos, const found_t &found, ranges_t *used, uint64_t *total)
 {
     if (pos + HEADER_SIZE >= sbuf.bufsize || sbuf.memcmp(reinterpret_cast<const uint8_t *>("fpmc"), pos, 4) != 0) {
         return 0;
@@ -117,7 +123,7 @@ size_t decode_attribute(const sbuf_t &sbuf, size_t pos, const found_t &found, ra
     std::unique_ptr<sbuf_t> decoded(sbuf_t::sbuf_malloc(sbuf.pos0 + pos + "DECMPFS", size, size));
     size_t src_used = 0;
     if (decode_unit(type == TYPE_LZVN_ATTR, data, data_size, static_cast<uint8_t *>(decoded->malloc_buf()), size,
-                    true, &src_used) == 0) {
+                    true, &src_used, total) == 0) {
         return 0;
     }
     add_range(used, pos, pos + HEADER_SIZE + src_used);
@@ -165,7 +171,7 @@ private:
  * Returns the number of bytes from pos to the end of the last chunk decoded, or 0.
  */
 size_t decode_fork(const sbuf_t &sbuf, size_t pos, table_runs &runs, uint8_t *scratch, const found_t &found,
-                   ranges_t *used)
+                   ranges_t *used, uint64_t *total)
 {
     if (pos + 8 > sbuf.bufsize) {
         return 0;
@@ -190,7 +196,7 @@ size_t decode_fork(const sbuf_t &sbuf, size_t pos, table_runs &runs, uint8_t *sc
     const bool lzvn = !(first[0] == LZFSE_STORED ||
                         (first_size >= 3 && first[0] == 'b' && first[1] == 'v' && first[2] == 'x'));
     size_t first_used = 0;
-    const size_t first_n = decode_unit(lzvn, first, first_size, scratch, CHUNK_SIZE, nchunks > 1, &first_used);
+    const size_t first_n = decode_unit(lzvn, first, first_size, scratch, CHUNK_SIZE, nchunks > 1, &first_used, total);
 
     /* A file is only stored compressed if that saves space, so a fork with one
      * chunk decodes to more bytes than the chunk takes, and its chunk is never
@@ -221,7 +227,8 @@ size_t decode_fork(const sbuf_t &sbuf, size_t pos, table_runs &runs, uint8_t *sc
         }
         const bool last = (k + 1 == nchunks);
         size_t src_used = 0;
-        const size_t n = decode_unit(lzvn, buf + pos + start, end - start, dst + written, CHUNK_SIZE, !last, &src_used);
+        const size_t n = decode_unit(lzvn, buf + pos + start, end - start, dst + written, CHUNK_SIZE, !last, &src_used,
+                                     total);
         if (n == 0) {
             break;
         }
@@ -243,10 +250,11 @@ void decmpfs_decode_page(const sbuf_t &sbuf, const found_t &found, ranges_t *use
     const size_t end = std::min(sbuf.pagesize, sbuf.bufsize);
     table_runs runs(sbuf);
     std::unique_ptr<uint8_t[]> scratch(new uint8_t[CHUNK_SIZE]);
-    for (size_t pos = 0; pos < end;) {
-        size_t n = decode_fork(sbuf, pos, runs, scratch.get(), found, used);
+    uint64_t total = 0;                 // bytes decoded
+    for (size_t pos = 0; pos < end && total < decmpfs_max_uncompr_total;) {
+        size_t n = decode_fork(sbuf, pos, runs, scratch.get(), found, used, &total);
         if (n == 0 && buf[pos] == 'f') {
-            n = decode_attribute(sbuf, pos, found, used);
+            n = decode_attribute(sbuf, pos, found, used, &total);
         }
         pos += std::max<size_t>(n, 1);
     }
@@ -265,6 +273,8 @@ void scan_decmpfs(scanner_params &sp)
         sp.info->scanner_flags.recurse = true;
         sp.get_scanner_config("decmpfs_max_uncompr_size", &decmpfs_max_uncompr_size,
                               "maximum size for decoding a decmpfs compressed file");
+        sp.get_scanner_config("decmpfs_max_uncompr_total", &decmpfs_max_uncompr_total,
+                              "stop decoding decmpfs compressed files in a buffer once this many bytes were decoded");
         return;
 
     case scanner_params::PHASE_SCAN:

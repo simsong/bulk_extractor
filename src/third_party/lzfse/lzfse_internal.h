@@ -106,6 +106,7 @@ LZFSE_INLINE int __builtin_ctzll(uint64_t val) {
 #define LZFSE_STATUS_SRC_EMPTY -1
 #define LZFSE_STATUS_DST_FULL -2
 #define LZFSE_STATUS_ERROR -3
+#define LZFSE_STATUS_TOO_MANY_SYMBOLS -4
 
 //  Type representing an offset between elements in a buffer. On 64-bit
 //  systems, this is stored in a 64-bit container to avoid extra sign-
@@ -266,6 +267,8 @@ typedef struct {
   //  magic number of the current block if we are within a block,
   //  LZFSE_NO_BLOCK_MAGIC otherwise.
   uint32_t block_magic;
+  //  Number of literals and matches in the compressed blocks decoded so far.
+  uint64_t n_symbols;
   lzfse_compressed_block_decoder_state compressed_lzfse_block_state;
   lzvn_compressed_block_decoder_state compressed_lzvn_block_state;
   uncompressed_block_decoder_state uncompressed_block_state;

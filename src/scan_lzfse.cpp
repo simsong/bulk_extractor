@@ -21,6 +21,7 @@
 
 namespace {
 uint32_t lzfse_max_uncompr_size = 256 * 1024 * 1024; // don't decode more of a stream than this
+uint64_t lzfse_max_uncompr_total = 1024 * 1024 * 1024; // once this much was decoded in a buffer, stop
 bool decmpfs_enabled = false;                          // set in PHASE_INIT2
 
 /* Once the streams in a buffer that do not decode have read this many times
@@ -41,7 +42,9 @@ bool is_stream_start(const uint8_t *p)
  * macOS compressed file of type 11 or 12 are decoded there as part of the
  * file. A stream found elsewhere in a compressed file is decoded there too
  * when scan_lzfse scans the decoded file, if it is not an accident of the
- * file's compression.
+ * file's compression. Decoding the files again here stops where scan_decmpfs
+ * does, at decmpfs_max_uncompr_total, and does not count toward
+ * lzfse_max_uncompr_total.
  */
 std::vector<std::pair<size_t, size_t>> decmpfs_ranges(const sbuf_t &sbuf)
 {
@@ -64,24 +67,29 @@ bool first_block_is_useless(const sbuf_t &sbuf, size_t pos)
 }
 
 /* Decode the stream at pos and recurse into it. Returns whether it decoded, and
- * sets *src_used to the number of input bytes the decoder used.
+ * sets *src_used to the number of input bytes the decoder used. Adds what it
+ * decoded to *total, also if the stream does not decode: the bytes written, or
+ * the bytes read or the symbols (literals and matches) if there are more.
  */
-bool decode_stream(const scanner_params &sp, size_t pos, size_t *src_used)
+bool decode_stream(const scanner_params &sp, size_t pos, size_t *src_used, uint64_t *total)
 {
     const sbuf_t &sbuf = *sp.sbuf;
     auto *decoded = sbuf_t::sbuf_malloc(sbuf.pos0 + pos + "LZFSE", lzfse_max_uncompr_size, lzfse_max_uncompr_size);
     size_t dst_used = 0;
+    uint64_t symbols = 0;
     const int status = lzfse_decoder_lzfse(sbuf.get_buf() + pos, sbuf.bufsize - pos,
                                            static_cast<uint8_t *>(decoded->malloc_buf()), decoded->bufsize,
-                                           src_used, &dst_used);
+                                           src_used, &dst_used, &symbols);
     if (status == LZFSE_DECODER_NOMEM) {
         delete decoded;
         throw std::bad_alloc();
     }
+    *total += std::max<uint64_t>({*src_used, dst_used, symbols});
     /* A stream that decodes to more than lzfse_max_uncompr_size is cut there, as
-     * scan_gzip does. A stream must otherwise end in the buffer: nothing checks
-     * the size in a stored block's header, so after random bytes that happen to
-     * read "bvx-" the decoder would copy out whatever follows.
+     * scan_gzip does, and so is one with more symbols than that much output needs.
+     * A stream must otherwise end in the buffer: nothing checks the size in a
+     * stored block's header, so after random bytes that happen to read "bvx-"
+     * the decoder would copy out whatever follows.
      */
     if ((status == LZFSE_DECODER_OK || status == LZFSE_DECODER_DST_FULL) && dst_used > 0) {
         decoded = decoded->realloc(dst_used);
@@ -96,9 +104,11 @@ bool decode_stream(const scanner_params &sp, size_t pos, size_t *src_used)
  * from a later block of it that the decoder passed would read the same blocks
  * up to there with less output before them for matches to refer to, so it
  * would not decode either. (Running out of output space is not what stopped
- * it: a stream that fills the output decodes.) The starts of those blocks are
- * marked in tried. Returns where the decoder's reading ended: stop, or the end
- * of the LZFSE block it stopped in, which it reads whole.
+ * it: a stream that fills the output decodes. If it had too many symbols, the
+ * blocks up to stop wrote nothing, and the scan decodes the rest from there.)
+ * The starts of those blocks are marked in tried. Returns where the decoder's
+ * reading ended: stop, or the end of the LZFSE block it stopped in, which it
+ * reads whole.
  */
 size_t failed_stream(const sbuf_t &sbuf, size_t pos, size_t stop, std::vector<bool> &tried)
 {
@@ -136,6 +146,8 @@ void scan_lzfse(scanner_params &sp)
         sp.info->scanner_flags.recurse = true;
         sp.get_scanner_config("lzfse_max_uncompr_size", &lzfse_max_uncompr_size,
                               "maximum size for decoding an LZFSE stream");
+        sp.get_scanner_config("lzfse_max_uncompr_total", &lzfse_max_uncompr_total,
+                              "stop decoding LZFSE streams in a buffer once this many bytes were decoded");
         return;
 
     case scanner_params::PHASE_SCAN: {
@@ -170,7 +182,8 @@ void scan_lzfse(scanner_params &sp)
          */
         std::vector<bool> tried;        // block starts of streams that did not decode (sized at the first)
         uint64_t failed_read = 0;       // bytes read by those streams
-        for (size_t i = 0; i < end; i++) {
+        uint64_t total = 0;             // bytes decoded, also from those streams
+        for (size_t i = 0; i < end && total < lzfse_max_uncompr_total; i++) {
             const auto *b = static_cast<const uint8_t *>(memchr(buf + i, 'b', end - i));
             if (b == nullptr) {
                 break;
@@ -194,7 +207,7 @@ void scan_lzfse(scanner_params &sp)
                 continue;
             }
             size_t used = 0;
-            if (decode_stream(sp, i, &used)) {
+            if (decode_stream(sp, i, &used, &total)) {
                 i += used - 1;          // continue after the stream
                 continue;
             }

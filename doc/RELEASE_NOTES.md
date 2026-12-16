@@ -19,7 +19,9 @@ linked from the [historical source map](#historical-source-map).
   reference decoder, vendored in `src/third_party/lzfse` with the fixes
   listed in its `VENDORED.md`. `-S decmpfs_max_uncompr_size` and
   `-S lzfse_max_uncompr_size` limit how much of each file or stream they
-  decode, 256 MiB by default
+  decode, 256 MiB by default. In one page, or in data decoded from one,
+  each scanner stops once it has decoded 1 GiB in total
+  (`-S decmpfs_max_uncompr_total`, `-S lzfse_max_uncompr_total`)
   ([#181](https://github.com/simsong/bulk_extractor/issues/181)).
 - `make install` also installs `LICENSE.md`, the texts in `licenses/`, and
   Apple's license for the LZFSE decoder, so the Debian, RPM, and Snap

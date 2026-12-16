@@ -559,25 +559,71 @@ TEST_CASE("sbuf_decompress_zlib_new", "[support]") {
  * file is that of the file as the macOS kernel read it back.
  */
 
+/* An LZFSE block (bvx1, so its header is not compressed) whose literals are all zero bytes, and whose
+ * matches all have the length 0, the distance 1 and l_symbol as the symbol for the number of literals
+ * before them: 0 is none, 18 is 28 plus a 5-bit number from the payload, 19 is 60 plus an 8-bit one.
+ */
+static std::vector<uint8_t> lzfse_block(uint16_t n_literals, uint16_t n_matches, size_t l_symbol,
+                                        const std::vector<uint8_t> &payload)
+{
+    std::vector<uint8_t> block(772 + payload.size());    // see lzfse_compressed_block_header_v1
+    auto put = [&block](size_t pos, size_t val) {
+        block[pos] = val & 0xff;
+        block[pos + 1] = val >> 8;
+    };
+    memcpy(block.data(), "bvx1", 4);
+    put(12, n_literals);
+    put(16, n_matches);
+    put(24, payload.size());
+    put(50 + 2 * l_symbol, 64);         // each table gives all of its states to one symbol
+    put(90, 64);
+    put(130 + 2 * 1, 256);
+    std::copy(payload.begin(), payload.end(), block.begin() + 772);
+    return block;
+}
+
 TEST_CASE("lzfse_decoder", "[support]") {
     auto *image = map_file("decmpfs_apfs.raw");
     std::vector<uint8_t> dst(8192);
     size_t src_used = 0;
     size_t dst_used = 0;
+    uint64_t symbols = 0;
 
     /* raw_stream.lzfse: 387 bytes of LZFSE that decode to 5000 */
     const uint8_t *lzfse = image->get_buf() + 573440;
-    REQUIRE(lzfse_decoder_lzfse(lzfse, 1000, dst.data(), dst.size(), &src_used, &dst_used) == LZFSE_DECODER_OK);
+    REQUIRE(lzfse_decoder_lzfse(lzfse, 1000, dst.data(), dst.size(), &src_used, &dst_used, &symbols) ==
+            LZFSE_DECODER_OK);
     REQUIRE(src_used == 387);
     REQUIRE(dst_used == 5000);
     REQUIRE(std::string(reinterpret_cast<const char *>(dst.data()) + 2500, 22) == "raw.stream@example.com");
-    REQUIRE(lzfse_decoder_lzfse(lzfse, 1000, dst.data(), 4999, &src_used, &dst_used) == LZFSE_DECODER_DST_FULL);
+    REQUIRE(lzfse_decoder_lzfse(lzfse, 1000, dst.data(), 4999, &src_used, &dst_used, &symbols) ==
+            LZFSE_DECODER_DST_FULL);
     REQUIRE(dst_used == 4999);
-    REQUIRE(lzfse_decoder_lzfse(lzfse, 386, dst.data(), dst.size(), &src_used, &dst_used) == LZFSE_DECODER_SRC_EMPTY);
+    REQUIRE(lzfse_decoder_lzfse(lzfse, 386, dst.data(), dst.size(), &src_used, &dst_used, &symbols) ==
+            LZFSE_DECODER_SRC_EMPTY);
     std::vector<uint8_t> bad(lzfse, lzfse + 387);
     bad[3] = 'Z';                       // not the magic number of a block
-    REQUIRE(lzfse_decoder_lzfse(bad.data(), bad.size(), dst.data(), dst.size(), &src_used, &dst_used) ==
+    REQUIRE(lzfse_decoder_lzfse(bad.data(), bad.size(), dst.data(), dst.size(), &src_used, &dst_used, &symbols) ==
             LZFSE_DECODER_ERROR);
+
+    /* What a block that fails has written by then is reported, for each way that its matches can fail: a
+     * distance before the start of the output, ... */
+    bad[3] = lzfse[3];
+    bad[335] = 0x75;
+    REQUIRE(lzfse_decoder_lzfse(bad.data(), bad.size(), dst.data(), dst.size(), &src_used, &dst_used, &symbols) ==
+            LZFSE_DECODER_ERROR);
+    REQUIRE(dst_used == 3135);
+    /* ... more literals than a block can have (after 127 matches of 315 literals each), ... */
+    std::vector<uint8_t> dst2(65536);
+    auto block = lzfse_block(40000, 200, 19, std::vector<uint8_t>(144, 0xff));
+    REQUIRE(lzfse_decoder_lzfse(block.data(), block.size(), dst2.data(), dst2.size(), &src_used, &dst_used, &symbols) ==
+            LZFSE_DECODER_ERROR);
+    REQUIRE(dst_used == 127 * 315);
+    /* ... and more bits than there are. How many matches decode before that depends on the bit reader. */
+    block = lzfse_block(40000, 10000, 18, std::vector<uint8_t>(8, 0));
+    REQUIRE(lzfse_decoder_lzfse(block.data(), block.size(), dst2.data(), dst2.size(), &src_used, &dst_used, &symbols) ==
+            LZFSE_DECODER_ERROR);
+    REQUIRE(dst_used > 1000 * 28);
 
     /* t07_lzvn.txt's attribute data: 416 bytes of LZVN that decode to 3000 */
     const uint8_t *lzvn = image->get_buf() + 380928 + 16;
@@ -603,23 +649,91 @@ TEST_CASE("lzfse_decoder", "[support]") {
                                        &dst_used) == LZFSE_DECODER_ERROR);
             REQUIRE(dst_used == nliterals);
             /* the same data as the LZVN block of an LZFSE stream */
-            std::vector<uint8_t> stream = {'b', 'v', 'x', 'n', static_cast<uint8_t>(nliterals + match_size), 0, 0, 0,
-                                           static_cast<uint8_t>(lzvn_data.size()), 0, 0, 0};
-            stream.insert(stream.end(), lzvn_data.begin(), lzvn_data.end());
+            std::vector<uint8_t> stream(12 + lzvn_data.size());
+            memcpy(stream.data(), "bvxn", 4);
+            stream[4] = nliterals + match_size;
+            stream[8] = lzvn_data.size();
+            std::copy(lzvn_data.begin(), lzvn_data.end(), stream.begin() + 12);
             stream.insert(stream.end(), {'b', 'v', 'x', '$'});
             REQUIRE(lzfse_decoder_lzfse(stream.data(), stream.size(), dst.data(), dst.size(), &src_used,
-                                        &dst_used) == LZFSE_DECODER_ERROR);
+                                        &dst_used, &symbols) == LZFSE_DECODER_ERROR);
         }
     }
 
     /* t11_lzfse.txt's attribute data: an LZFSE stream of one LZVN block, which decodes to 3000 bytes.
      * Cut off inside the block's data, it does not decode, though lzfse_decode() returns DST_FULL for it */
     const uint8_t *lzvn_block = image->get_buf() + 487440;
-    REQUIRE(lzfse_decoder_lzfse(lzvn_block, 1000, dst.data(), dst.size(), &src_used, &dst_used) == LZFSE_DECODER_OK);
+    REQUIRE(lzfse_decoder_lzfse(lzvn_block, 1000, dst.data(), dst.size(), &src_used, &dst_used, &symbols) ==
+            LZFSE_DECODER_OK);
     REQUIRE(dst_used == 3000);
-    REQUIRE(lzfse_decoder_lzfse(lzvn_block, 300, dst.data(), dst.size(), &src_used, &dst_used) ==
+    REQUIRE(lzfse_decoder_lzfse(lzvn_block, 300, dst.data(), dst.size(), &src_used, &dst_used, &symbols) ==
             LZFSE_DECODER_ERROR);
     delete image;
+}
+
+TEST_CASE("lzfse_decoder_symbols", "[support]") {
+    std::vector<uint8_t> dst(65536);
+    size_t src_used = 0;
+    size_t dst_used = 0;
+    uint64_t symbols = 0;
+    auto decode = [&](const std::vector<uint8_t> &src, size_t dst_size) {
+        return lzfse_decoder_lzfse(src.data(), src.size(), dst.data(), dst_size, &src_used, &dst_used, &symbols);
+    };
+    /* raw_stream.lzfse: 196 literals and 146 matches, which decode to 5000 bytes */
+    auto *image = map_file("decmpfs_apfs.raw");
+    const std::vector<uint8_t> stream(image->get_buf() + 573440, image->get_buf() + 573440 + 387);
+    delete image;
+    REQUIRE(decode(stream, 5000) == LZFSE_DECODER_OK);
+    REQUIRE(symbols == 196 + 146);
+
+    /* Blocks of 40000 literals and no matches write nothing: one with an uncompressed header and two with a
+     * compressed one */
+    auto blocks = lzfse_block(40000, 0, 0, std::vector<uint8_t>(8, 0));
+    const std::vector<uint8_t> bvx2 = {'b', 'v', 'x', '2', 0, 0, 0, 0, 0x40, 0x9C, 0, 0, 0, 0, 0, 0x70, 0, 0, 0, 0,
+                                       0, 8, 0, 0x70, 32, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    blocks.insert(blocks.end(), bvx2.begin(), bvx2.end());
+    blocks.insert(blocks.end(), bvx2.begin(), bvx2.end());
+    /* A stream can have two symbols per byte of output space, and 50000 more. With one byte less the third
+     * block is not decoded. */
+    REQUIRE(decode(blocks, 35000) == LZFSE_DECODER_SRC_EMPTY);
+    REQUIRE(symbols == 120000);
+    REQUIRE(src_used == 780 + 40 + 40);
+    REQUIRE(dst_used == 0);
+    REQUIRE(decode(blocks, 34999) == LZFSE_DECODER_DST_FULL);
+    REQUIRE(symbols == 80000);
+    REQUIRE(src_used == 780 + 40);
+    REQUIRE(dst_used == 0);
+    /* Output that was already written does not take from that: a stored block of 35000 bytes comes first here */
+    std::vector<uint8_t> full = {'b', 'v', 'x', '-', 0xB8, 0x88, 0, 0};
+    full.resize(8 + 35000);
+    full.insert(full.end(), blocks.begin(), blocks.end());
+    REQUIRE(decode(full, 35000) == LZFSE_DECODER_SRC_EMPTY);
+    REQUIRE(symbols == 120000);
+    REQUIRE(dst_used == 35000);
+
+    /* The symbols of a block that fails count too: without a table for the distances, its one match does. But
+     * a block with more literals than a block can have is not decoded. */
+    auto bad = bvx2;
+    bad[13] = 1;
+    REQUIRE(decode(bad, 5000) == LZFSE_DECODER_ERROR);
+    REQUIRE(symbols == 40001);
+    REQUIRE(src_used == 32);
+    REQUIRE(decode(lzfse_block(40004, 0, 0, std::vector<uint8_t>(8, 0)), 5000) == LZFSE_DECODER_ERROR);
+    REQUIRE(symbols == 0);
+
+    /* Empty matches write nothing either. They need output to refer to, so the first block writes 28 literals. */
+    blocks = lzfse_block(28, 1, 18, std::vector<uint8_t>(8, 0));
+    const auto matches = lzfse_block(0, 10000, 0, std::vector<uint8_t>(8, 0));
+    blocks.insert(blocks.end(), matches.begin(), matches.end());
+    /* and 10000 more in a compressed header (without tables of its own, this block uses the last one's) */
+    auto bvx2_matches = bvx2;
+    bvx2_matches[8] = bvx2_matches[9] = 0;
+    bvx2_matches[13] = 0x10;
+    bvx2_matches[14] = 0x27;
+    blocks.insert(blocks.end(), bvx2_matches.begin(), bvx2_matches.end());
+    REQUIRE(decode(blocks, 5000) == LZFSE_DECODER_SRC_EMPTY);
+    REQUIRE(symbols == 28 + 1 + 10000 + 10000);
+    REQUIRE(dst_used == 28);
 }
 
 TEST_CASE("lzfse_decoder_block", "[support]") {
@@ -627,6 +741,7 @@ TEST_CASE("lzfse_decoder_block", "[support]") {
     std::vector<uint8_t> dst(8192);
     size_t src_used = 0;
     size_t dst_used = 0;
+    uint64_t symbols = 0;
     uint64_t size = 0;
 
     /* Walking the blocks of raw_stream.lzfse (bvx2) and t11_lzfse.txt's attribute data (bvxn)
@@ -634,7 +749,8 @@ TEST_CASE("lzfse_decoder_block", "[support]") {
     for (const auto &[pos, kind] : std::vector<std::pair<size_t, int>>{{573440, LZFSE_DECODER_BLOCK_LZFSE},
                                                                          {487440, LZFSE_DECODER_BLOCK_LZVN}}) {
         const uint8_t *stream = image->get_buf() + pos;
-        REQUIRE(lzfse_decoder_lzfse(stream, 1000, dst.data(), dst.size(), &src_used, &dst_used) == LZFSE_DECODER_OK);
+        REQUIRE(lzfse_decoder_lzfse(stream, 1000, dst.data(), dst.size(), &src_used, &dst_used, &symbols) ==
+                LZFSE_DECODER_OK);
         size_t walked = 0;
         while (lzfse_decoder_block(stream + walked, 1000 - walked, &size) != LZFSE_DECODER_BLOCK_END) {
             REQUIRE(lzfse_decoder_block(stream + walked, 1000 - walked, &size) == kind);

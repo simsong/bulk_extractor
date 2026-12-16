@@ -38,8 +38,20 @@ the command-line tool and `lzfse_decode.c` (`lzfse_decode_buffer()`, which
   for the first file, which its reporter closed with no change upstream). The
   copies now read from a pointer to the start of the match, in the same order,
   so overlapping matches still repeat the bytes as before.
+- `lzfse_decode_base.c`, `lzfse_decode_lmd()`: on an error, store how far the
+  output got, as the function does when it returns without one. Otherwise the
+  output of a block that fails partway is missing from what
+  `src/lzfse_decoder.c` reports, and the scanners count that output.
+- `lzfse_decode_base.c`, `lzfse_decode()`, and `lzfse_internal.h`: count the
+  literals and matches of the compressed blocks, and stop before a block that
+  brings them to more than two per byte of output space, plus one block. The
+  upstream encoder writes at most one literal and one match per byte of output
+  (and up to three literals per block as padding), but a 40-byte block can have
+  40,000 literals that it does not use and 10,000 empty matches, and 1 MB of
+  such blocks takes more than a second to decode and writes nothing.
 
-Only the distance check can change what decodes, and only for data whose first
-match is an `sml_m` or `lrg_m`.
+Only two of these can change what decodes: the distance check, for data whose
+first match is an `sml_m` or `lrg_m`, and the limit on literals and matches,
+for data that has more of them than its output needs.
 
 To see the changes, compare this directory with the upstream revision above.

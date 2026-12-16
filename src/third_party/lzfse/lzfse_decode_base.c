@@ -192,22 +192,22 @@ static int lzfse_decode_lmd(lzfse_decoder_state *s) {
     //  Decode the next L, M, D symbol from the input stream.
     res = fse_in_flush(&in, &src, src_start);
     if (res) {
-      return LZFSE_STATUS_ERROR;
+      goto DecodeError;
     }
     L = fse_value_decode(&l_state, bs->l_decoder, &in);
     assert(l_state < LZFSE_ENCODE_L_STATES);
     if ((lit + L) >= (bs->literals + LZFSE_LITERALS_PER_BLOCK + 64)) {
-      return LZFSE_STATUS_ERROR;
+      goto DecodeError;
     }
     res = fse_in_flush2(&in, &src, src_start);
     if (res) {
-      return LZFSE_STATUS_ERROR;
+      goto DecodeError;
     }
     M = fse_value_decode(&m_state, bs->m_decoder, &in);
     assert(m_state < LZFSE_ENCODE_M_STATES);
     res = fse_in_flush2(&in, &src, src_start);
     if (res) {
-      return LZFSE_STATUS_ERROR;
+      goto DecodeError;
     }
     int32_t new_d = fse_value_decode(&d_state, bs->d_decoder, &in);
     assert(d_state < LZFSE_ENCODE_D_STATES);
@@ -219,7 +219,7 @@ static int lzfse_decode_lmd(lzfse_decoder_state *s) {
     //  uninitialized data or accesssing memory out of the destination
     //  buffer.
     if ((uint32_t)D > dst + L - s->dst_begin)
-      return LZFSE_STATUS_ERROR;
+      goto DecodeError;
 
     if (L + M <= remaining_bytes) {
       //  If we have plenty of space remaining, we can copy the literal
@@ -331,6 +331,12 @@ static int lzfse_decode_lmd(lzfse_decoder_state *s) {
   //  update the destination pointer in the state object and return.
   s->dst = dst;
   return LZFSE_STATUS_OK;
+
+DecodeError:
+  //  Update the destination pointer here too, so that the caller can tell
+  //  how much was written before the error.
+  s->dst = dst;
+  return LZFSE_STATUS_ERROR;
 }
 
 int lzfse_decode(lzfse_decoder_state *s) {
@@ -419,6 +425,17 @@ int lzfse_decode(lzfse_decoder_state *s) {
         if (lzfse_check_block_header_v1(&header1) != 0) {
           return LZFSE_STATUS_ERROR;
         }
+
+        // An encoder writes at most one literal and one match per byte of
+        // output, and up to three literals per block as padding. Stop before a
+        // block that brings the stream to more than two per byte of DST, plus
+        // one block: they take time even if they write nothing.
+        uint64_t n_symbols =
+            s->n_symbols + header1.n_literals + header1.n_matches;
+        if (n_symbols > 2 * (uint64_t)(s->dst_end - s->dst_begin) +
+                            LZFSE_LITERALS_PER_BLOCK + LZFSE_MATCHES_PER_BLOCK)
+          return LZFSE_STATUS_TOO_MANY_SYMBOLS;
+        s->n_symbols = n_symbols;
 
         // Skip header
         s->src += header_size;

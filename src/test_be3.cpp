@@ -1105,7 +1105,7 @@ TEST_CASE("e2e-jpeg-carving-respects-recorder-size-limits", "[end-to-end]") {
     }
 }
 
-/* Run bulk_extractor on an image, decmpfs_apfs.raw by default, and return email.txt. Both decoding
+/* Run bulk_extractor on an image, decmpfs_apfs.raw by default, and return email.txt. All four decoding
  * limits are set on every run, because a limit set with -S stays set for the later runs in this process.
  */
 static std::vector<std::string> decmpfs_e2e_email(const std::vector<std::string> &options,
@@ -1116,7 +1116,9 @@ static std::vector<std::string> decmpfs_e2e_email(const std::vector<std::string>
     const std::filesystem::path outdir = NamedTemporaryDirectory();
     std::vector<std::string> args {"bulk_extractor", notify(),
                                    "-S", "decmpfs_max_uncompr_size=" + std::to_string(decmpfs_max_uncompr_size),
-                                   "-S", "lzfse_max_uncompr_size=" + std::to_string(lzfse_max_uncompr_size)};
+                                   "-S", "lzfse_max_uncompr_size=" + std::to_string(lzfse_max_uncompr_size),
+                                   "-S", "decmpfs_max_uncompr_total=1073741824",
+                                   "-S", "lzfse_max_uncompr_total=1073741824"};
     args.insert(args.end(), options.begin(), options.end());
     args.insert(args.end(), {"-1q", "-o", outdir.string(), image.string()});
     std::vector<const char *> argv;
@@ -1179,6 +1181,130 @@ TEST_CASE("e2e-lzfse-max-uncompr-size", "[end-to-end]") {
 
     email = decmpfs_e2e_email({});      // and back to the default, for the tests after
     REQUIRE(requireFeature(email, "573440-LZFSE-2500\traw.stream@example.com"));
+}
+
+TEST_CASE("e2e-decmpfs-max-uncompr-total", "[end-to-end]") {
+    /* The first two files are 3000 and 600 bytes. With a limit of 3600 no more files are decoded, and
+     * scan_lzfse decodes the LZFSE data of the ones after them on its own. */
+    auto email = decmpfs_e2e_email({"-S", "decmpfs_max_uncompr_total=3600"});
+    REQUIRE(requireFeature(email, "380928-DECMPFS-1000\ttype7.lzvn@example.com"));
+    REQUIRE(requireFeature(email, "389120-DECMPFS-200\ttype7.stored@example.com"));
+    REQUIRE(count_lines(email, "-DECMPFS-") == 2);
+    REQUIRE(count_lines(email, "-LZFSE-") == 7);
+
+    /* With one byte more, t08_lzvn.txt is decoded too, and all 150000 bytes of it */
+    email = decmpfs_e2e_email({"-S", "decmpfs_max_uncompr_total=3601"});
+    REQUIRE(requireFeature(email, "393216-DECMPFS-140000\ttype8.lzvn@example.com"));
+    REQUIRE(count_lines(email, "-DECMPFS-") == 4);
+
+    /* That makes 153600 bytes, so it takes one byte more than that for t08_stored.bin */
+    email = decmpfs_e2e_email({"-S", "decmpfs_max_uncompr_total=153600"});
+    REQUIRE(count_lines(email, "-DECMPFS-") == 4);
+    email = decmpfs_e2e_email({"-S", "decmpfs_max_uncompr_total=153601"});
+    REQUIRE(requireFeature(email, "413696-DECMPFS-66036\ttype8.stored@example.com"));
+    REQUIRE(count_lines(email, "-DECMPFS-") == 5);
+
+    /* Each page has the whole limit. The second page starts with t11_stored.txt, which is 600 bytes, and
+     * t12_lzfse.txt, which crosses the limit. */
+    email = decmpfs_e2e_email({"-S", "decmpfs_max_uncompr_total=3600", "-G", "491520"});
+    REQUIRE(requireFeature(email, "389120-DECMPFS-200\ttype7.stored@example.com"));
+    REQUIRE(requireFeature(email, "491520-DECMPFS-200\ttype11.stored@example.com"));
+    REQUIRE(requireFeature(email, "495616-DECMPFS-140000\ttype12.chunk2@example.com"));
+    REQUIRE(count_lines(email, "-DECMPFS-") == 6);
+
+    email = decmpfs_e2e_email({});      // and back to the default, for the tests after
+    REQUIRE(count_lines(email, "-DECMPFS-") == 12);
+}
+
+TEST_CASE("e2e-lzfse-max-uncompr-total", "[end-to-end]") {
+    /* Without scan_decmpfs, the first two streams decode to 3000 bytes each and the third to 65536. With a
+     * limit of 6000 only the first two are decoded, and with one byte more all of the third is too. */
+    auto email = decmpfs_e2e_email({"-x", "decmpfs", "-S", "lzfse_max_uncompr_total=6000"});
+    REQUIRE(requireFeature(email, "485734-LZFSE-1000\tin.the.slack@example.com"));
+    REQUIRE(requireFeature(email, "487440-LZFSE-1000\ttype11.lzfse@example.com"));
+    REQUIRE(count_lines(email, "-LZFSE-") == 2);
+    email = decmpfs_e2e_email({"-x", "decmpfs", "-S", "lzfse_max_uncompr_total=6001"});
+    REQUIRE(requireFeature(email, "495632-LZFSE-10000\ttype12.chunk0@example.com"));
+    REQUIRE(count_lines(email, "-LZFSE-") == 3);
+
+    email = decmpfs_e2e_email({"-x", "decmpfs"});   // and back to the default, for the tests after
+    REQUIRE(count_lines(email, "-LZFSE-") == 7);
+}
+
+/* size bytes of decmpfs_apfs.raw from pos on */
+static std::string decmpfs_apfs_bytes(size_t pos, size_t size)
+{
+    std::ifstream image(test_dir() / "decmpfs_apfs.raw", std::ios::binary);
+    std::string bytes(size, 0);
+    image.seekg(pos);
+    REQUIRE(image.read(bytes.data(), size));
+    return bytes;
+}
+
+/* An LZFSE block of 40000 literals and no matches, so they are decoded but not written */
+static const std::string LITERALS_BLOCK("bvx2\0\0\0\0\x40\x9C\0\0\0\0\0\x70\0\0\0\0\0\x08\0\x70\x20\0\0\0\0\0\0\0"
+                                        "\0\0\0\0\0\0\0\0", 40);
+
+/* Run bulk_extractor on input with the limit (decmpfs_max_uncompr_total or lzfse_max_uncompr_total) set to
+ * total, and return how many lines of email.txt contain feature */
+static long count_with_total(const std::string &input, const std::string &limit, size_t total,
+                             const std::string &feature)
+{
+    const auto fname = NamedTemporaryDirectory() / "input.raw";
+    std::ofstream(fname, std::ios::binary) << input;
+    return count_lines(decmpfs_e2e_email({"-S", limit + "=" + std::to_string(total)}, 256 * 1024 * 1024,
+                                         256 * 1024 * 1024, fname), feature);
+}
+
+TEST_CASE("e2e-decmpfs-max-uncompr-total-damaged", "[end-to-end]") {
+    /* Decoding a file that turns out to be damaged counts too. A good file follows each of these: */
+    const std::string size1("\x01\0\0\0\0\0\0\0", 8);
+    for (const auto &[damaged, total] : std::vector<std::pair<std::string, size_t>>{
+             /* t11_lzfse.txt's data, which decodes to 3000 bytes, with a size of 3001 in the header */
+             {std::string("fpmc\x0B\0\0\0\xB9\x0B\0\0\0\0\0\0", 16) + decmpfs_apfs_bytes(487440, 432), 3000},
+             /* LZFSE data that decodes to 40000 literals and writes none */
+             {std::string("fpmc\x0B\0\0\0", 8) + size1 + LITERALS_BLOCK, 40000},
+             /* 3000 LZVN opcodes that do nothing */
+             {std::string("fpmc\x07\0\0\0", 8) + size1 + std::string(3000, '\x0E'), 3000}}) {
+        const std::string input = damaged + std::string("fpmc\x0B\0\0\0\x1B\0\0\0\0\0\0\0", 16) +
+                                  "\xFF" " after.damaged@example.com ";
+        REQUIRE(count_with_total(input, "decmpfs_max_uncompr_total", total, "-DECMPFS-") == 0);
+        REQUIRE(count_with_total(input, "decmpfs_max_uncompr_total", total + 1,
+                                 "-DECMPFS-1\tafter.damaged@example.com") == 1);
+    }
+    decmpfs_e2e_email({});              // back to the default limit, for the tests after
+}
+
+TEST_CASE("e2e-lzfse-max-uncompr-total-damaged", "[end-to-end]") {
+    /* Decoding a stream that turns out to be damaged counts too. A good stream follows each of these: */
+    for (const auto &[damaged, total] : std::vector<std::pair<std::string, size_t>>{
+             {decmpfs_apfs_bytes(573440, 383), 5000},   // raw_stream.lzfse without its end marker
+             {LITERALS_BLOCK, 40000},                   // 40000 literals, of which it writes none
+             {std::string("bvx-\0\0\0\0bvx-\0\0\0\0", 16), 16}}) {   // two empty blocks
+        const std::string input = damaged + "    " + std::string("bvx-\x1B\0\0\0", 8) +
+                                  " after.damaged@example.com " + "bvx$";
+        REQUIRE(count_with_total(input, "lzfse_max_uncompr_total", total, "-LZFSE-") == 0);
+        REQUIRE(count_with_total(input, "lzfse_max_uncompr_total", total + 1,
+                                 "-LZFSE-1\tafter.damaged@example.com") == 1);
+    }
+    decmpfs_e2e_email({});              // back to the default limit, for the tests after
+}
+
+TEST_CASE("e2e-lzfse-too-many-symbols", "[end-to-end]") {
+    /* A stream with more literals and matches than its output needs is cut off before the block that brings
+     * it there, and the rest is decoded as another stream. With a limit of 1000 bytes of output, that is the
+     * second of these blocks of literals, at 75. */
+    const auto input = NamedTemporaryDirectory() / "symbols.raw";
+    const std::string end = "bvx$";
+    std::ofstream(input, std::ios::binary)
+        << std::string("bvx-\x1B\0\0\0", 8) << " before.block@example.com  " << LITERALS_BLOCK << LITERALS_BLOCK
+        << std::string("bvx-\x1B\0\0\0", 8) << " after.blocks@example.com  " << end;
+    auto email = decmpfs_e2e_email({}, 256 * 1024 * 1024, 1000, input);
+    REQUIRE(requireFeature(email, "0-LZFSE-1\tbefore.block@example.com"));
+    REQUIRE(requireFeature(email, "75-LZFSE-1\tafter.blocks@example.com"));
+    email = decmpfs_e2e_email({}, 256 * 1024 * 1024, 256 * 1024 * 1024, input);    // and back to the default
+    REQUIRE(requireFeature(email, "0-LZFSE-1\tbefore.block@example.com"));
+    REQUIRE(requireFeature(email, "0-LZFSE-28\tafter.blocks@example.com"));
 }
 
 TEST_CASE("e2e-lzfse-stored-block-over-limit", "[end-to-end]") {
@@ -1481,9 +1607,11 @@ TEST_CASE("path-printer-decmpfs", "[path_printer]") {
     sc.input_fname = test_dir() / "decmpfs_apfs.raw";
     sc.enable_all_scanners();
     sc.allow_recurse = true;
-    /* A limit set by an earlier test stays set, so set both, as decmpfs_e2e_email() does */
+    /* A limit set by an earlier test stays set, so set all four, as decmpfs_e2e_email() does */
     sc.set_config("decmpfs_max_uncompr_size", std::to_string(256 * 1024 * 1024));
     sc.set_config("lzfse_max_uncompr_size", std::to_string(256 * 1024 * 1024));
+    sc.set_config("decmpfs_max_uncompr_total", "1073741824");
+    sc.set_config("lzfse_max_uncompr_total", "1073741824");
 
     scanner_set ss(sc, feature_recorder_set::flags_disabled(), nullptr);
     ss.add_scanners(scanners_builtin);

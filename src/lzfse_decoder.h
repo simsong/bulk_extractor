@@ -28,7 +28,7 @@
 
 enum lzfse_decoder_status {
     LZFSE_DECODER_OK = 0,        /* the stream ended: bvx$ for LZFSE, the end-of-stream opcode for LZVN */
-    LZFSE_DECODER_DST_FULL = 1,  /* the output buffer filled before the stream ended */
+    LZFSE_DECODER_DST_FULL = 1,  /* the output buffer filled before the stream ended, or see *symbols below */
     LZFSE_DECODER_SRC_EMPTY = 2, /* LZFSE only: the input ended inside the stream (inside the data of an LZVN block, ERROR) */
     LZFSE_DECODER_ERROR = 3,     /* invalid data, or for LZVN also an input that ended inside the stream */
     LZFSE_DECODER_NOMEM = 4      /* LZFSE only: no memory for the decoder's state; callers throw std::bad_alloc */
@@ -47,9 +47,15 @@ __BEGIN_DECLS
 /* Each function decodes one stream from src into dst and returns a lzfse_decoder_status.
  * *src_used is set to the number of input bytes read (through the end marker on success),
  * *dst_used to the number of bytes written. Bytes after the end of the stream are ignored.
+ * If LZVN data does not decode, *dst_used can leave out its last opcode, at most 271 bytes.
+ *
+ * *symbols is set to the number of literals and matches in the LZFSE blocks that were decoded. They
+ * take time even if they write nothing: a block need not use its literals, and a match can be empty.
+ * An encoder writes at most one literal and one match per byte of output (and a few literals as padding),
+ * so a stream with more than two per byte of dst, plus one block, is cut off: LZFSE_DECODER_DST_FULL.
  */
 int lzfse_decoder_lzfse(const uint8_t *src, size_t src_size, uint8_t *dst, size_t dst_size,
-                        size_t *src_used, size_t *dst_used);
+                        size_t *src_used, size_t *dst_used, uint64_t *symbols);
 int lzfse_decoder_lzvn(const uint8_t *src, size_t src_size, uint8_t *dst, size_t dst_size,
                        size_t *src_used, size_t *dst_used);
 
