@@ -76,6 +76,7 @@ body:
       placeholder: |
         - [ ] Source archive:
         - [ ] Windows executable:
+        - [ ] Windows license texts:
         - [ ] amd64 Snap package:
         - [ ] arm64 Snap package:
         - [ ] Debian package:

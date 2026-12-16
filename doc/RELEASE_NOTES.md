@@ -21,6 +21,11 @@ linked from the [historical source map](#historical-source-map).
   `-S lzfse_max_uncompr_size` limit how much of each file or stream they
   decode, 256 MiB by default
   ([#181](https://github.com/simsong/bulk_extractor/issues/181)).
+- `make install` also installs `LICENSE.md`, the texts in `licenses/`, and
+  Apple's license for the LZFSE decoder, so the Debian, RPM, and Snap
+  packages contain them. Releases have the same texts in
+  `bulk_extractor64-licenses.txt`, next to `bulk_extractor64.exe`. The RPM
+  license field now lists `BSD-3-Clause`.
 - Stop the path printer (`-p`) once it has printed the path. For a path
   with a nonzero offset after a decoding step, or with two decoding
   steps, the scanner went on decoding the rest of the 16 KiB that the

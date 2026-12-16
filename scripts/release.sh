@@ -66,6 +66,8 @@ fi
 
 cp "$archive" "$artifact_dir/"
 cp "$RELEASE_WINDOWS_EXE" "$artifact_dir/bulk_extractor64.exe"
+(cd "$release_src" && tail -n +1 LICENSE.md licenses/* src/third_party/lzfse/LICENSE) \
+    > "$artifact_dir/bulk_extractor64-licenses.txt"
 cp "$RELEASE_DEB" "$artifact_dir/"
 cp "$RELEASE_RPM" "$artifact_dir/"
 cp "$RELEASE_AWS_RESULT" "$artifact_dir/"
@@ -86,7 +88,7 @@ else
 fi
 
 (cd "$artifact_dir" && "${checksum_command[@]}" \
-    "$(basename "$archive")" bulk_extractor64.exe \
+    "$(basename "$archive")" bulk_extractor64.exe bulk_extractor64-licenses.txt \
     "$(basename "$RELEASE_DEB")" "$(basename "$RELEASE_RPM")" \
     "$(basename "$RELEASE_AWS_RESULT")" RELEASE_METADATA.txt > SHA256SUMS)
 

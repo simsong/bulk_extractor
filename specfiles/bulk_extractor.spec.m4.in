@@ -10,7 +10,7 @@ ifdef([FEDORA],[%global _lto_cflags %{nil}])
 Name:           bulk_extractor
 Version:        @VERSION@
 Release:        1
-License:        GPL-3.0-or-later WITH Autoconf-exception-3.0 AND LGPL-2.1-or-later AND LGPL-3.0-or-later AND MIT AND CPL-1.0
+License:        GPL-3.0-or-later WITH Autoconf-exception-3.0 AND LGPL-2.1-or-later AND LGPL-3.0-or-later AND MIT AND CPL-1.0 AND BSD-3-Clause
 Summary:        Forensics tool for extracting email addresses and URLs from bulk data.
 Url:            http://digitalcorpora.org/downloads/bulk_extractor/bulk_extractor-@VERSION@.tar.gz
 Group:          Productivity/File utilities
@@ -46,7 +46,8 @@ as features that are more common tend to be more important.
 
 %build
 ifdef([OPENSUSE],[export CC=gcc-13 CXX=g++-13])
-%configure --disable-libewf
+# make install puts only the license texts in docdir
+%configure --disable-libewf --docdir=%{_licensedir}/%{name}
 make %{?_smp_mflags}
 
 %install
@@ -55,6 +56,7 @@ make %{?_smp_mflags}
 %files
 %defattr(-,root,root)
 %doc ChangeLog README.md COPYING
+%license %{_licensedir}/%{name}
 %doc %{_mandir}/man1/bulk_extractor.1.gz
 %{_bindir}/bulk_extractor
 
