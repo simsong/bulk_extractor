@@ -395,7 +395,8 @@ FSE_INLINE int fse_in_checked_flush32(fse_in_stream32 *s, const uint8_t **pbuf,
 
     *pbuf = buf;
 
-    uint32_t incoming = *((uint32_t *)buf);
+    uint32_t incoming;
+    memcpy(&incoming, buf, 4);
 
     // Update the state object and verify its validity (in DEBUG).
     s->accum = (s->accum << nbits) | fse_mask_lsb32(incoming, nbits);

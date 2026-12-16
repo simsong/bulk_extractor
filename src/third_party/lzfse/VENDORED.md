@@ -19,6 +19,11 @@ the command-line tool and `lzfse_decode.c` (`lzfse_decode_buffer()`, which
 - `lzfse_fse.h`, `fse_in_checked_flush64()`: return before the refill when no
   bits are needed. Otherwise the 8-byte load reads one byte past the end of the
   input. This is the change in upstream pull request 66 (open, not merged).
+- `lzfse_fse.h`, `fse_in_checked_flush32()`: load the 4 bytes with `memcpy()`,
+  as `fse_in_checked_flush64()` does. They need not be aligned, so loading them
+  through a cast pointer is undefined behavior (upstream issue 43). This is the
+  bit reader for platforms that the decoder does not know to be 64-bit, which
+  include Linux on arm64.
 - `lzvn_decode_base.c`, `lzvn_decode()`: check the distance of every match.
   The opcodes `sml_m` and `lrg_m`, which reuse the previous match distance,
   skipped the check, and that distance is 0 until a match gives one (literals
@@ -34,7 +39,7 @@ the command-line tool and `lzfse_decode.c` (`lzfse_decode_buffer()`, which
   copies now read from a pointer to the start of the match, in the same order,
   so overlapping matches still repeat the bytes as before.
 
-Only the second change can change what decodes, and only for data whose first
+Only the distance check can change what decodes, and only for data whose first
 match is an `sml_m` or `lrg_m`.
 
 To see the changes, compare this directory with the upstream revision above.
