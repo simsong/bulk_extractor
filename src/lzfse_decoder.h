@@ -47,7 +47,7 @@ __BEGIN_DECLS
 /* Each function decodes one stream from src into dst and returns a lzfse_decoder_status.
  * *src_used is set to the number of input bytes read (through the end marker on success),
  * *dst_used to the number of bytes written. Bytes after the end of the stream are ignored.
- * If LZVN data does not decode, *dst_used can leave out its last opcode, at most 271 bytes.
+ * If LZVN data does not decode, *dst_used can leave out the literals of its last opcode, at most 3 bytes.
  *
  * *symbols is set to the number of literals and matches in the LZFSE blocks that were decoded. They
  * take time even if they write nothing: a block need not use its literals, and a match can be empty.

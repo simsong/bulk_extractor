@@ -24,6 +24,10 @@ the command-line tool and `lzfse_decode.c` (`lzfse_decode_buffer()`, which
   through a cast pointer is undefined behavior (upstream issue 43). This is the
   bit reader for platforms that the decoder does not know to be 64-bit, which
   include Linux on arm64.
+- `lzfse_fse.h`, `fse_in_checked_init64()` and `fse_in_checked_init32()`: return
+  an error for a positive bit count before adding 64 or 32 to it. A `bvx1` block
+  has its bit counts in the header as 32-bit numbers, so the sum could overflow,
+  which is undefined behavior. Positive counts failed the check after it anyway.
 - `lzvn_decode_base.c`, `lzvn_decode()`: check the distance of every match.
   The opcodes `sml_m` and `lrg_m`, which reuse the previous match distance,
   skipped the check, and that distance is 0 until a match gives one (literals
@@ -31,6 +35,12 @@ the command-line tool and `lzfse_decode.c` (`lzfse_decode_buffer()`, which
   in the output buffer before. Such data now does not decode. The upstream
   encoder never writes it: it uses these opcodes only for a match at the
   previous distance, and its first match has none.
+- `lzvn_decode_base.c`, `lzvn_decode()`: store the position before a cut-off
+  end marker and before an undefined opcode, as before every other opcode.
+  Otherwise the opcode before it is missing from what `src/lzfse_decoder.c`
+  reports, and the scanners count that. If the output is exactly full there,
+  `src/lzfse_decoder.c` now reports that instead of an error, as it does at
+  other opcodes.
 - `lzfse_decode_base.c`, `lzfse_decode_lmd()`, and `lzvn_decode_base.c`,
   `lzvn_decode()`: the match copies index the output as `dst[i - D]` with an
   unsigned `i`, which wraps below zero when `i < D`. That is an undefined
@@ -50,8 +60,10 @@ the command-line tool and `lzfse_decode.c` (`lzfse_decode_buffer()`, which
   40,000 literals that it does not use and 10,000 empty matches, and 1 MB of
   such blocks takes more than a second to decode and writes nothing.
 
-Only two of these can change what decodes: the distance check, for data whose
-first match is an `sml_m` or `lrg_m`, and the limit on literals and matches,
-for data that has more of them than its output needs.
+Only three of these can change what decodes: the distance check, for data whose
+first match is an `sml_m` or `lrg_m`; the limit on literals and matches, for
+data that has more of them than its output needs; and the position before a
+cut-off end marker or an undefined opcode, for data that fills the output
+exactly there.
 
 To see the changes, compare this directory with the upstream revision above.

@@ -301,7 +301,7 @@ FSE_INLINE int fse_in_checked_init64(fse_in_stream64 *s, fse_bit_count n,
                                      const uint8_t **pbuf,
                                      const uint8_t *buf_start) {
   if (n) {
-    if (*pbuf < buf_start + 8)
+    if (n > 0 || *pbuf < buf_start + 8)
       return -1; // out of range
     *pbuf -= 8;
     memcpy(&(s->accum), *pbuf, 8);
@@ -330,7 +330,7 @@ FSE_INLINE int fse_in_checked_init32(fse_in_stream32 *s, fse_bit_count n,
                                      const uint8_t **pbuf,
                                      const uint8_t *buf_start) {
   if (n) {
-    if (*pbuf < buf_start + 4)
+    if (n > 0 || *pbuf < buf_start + 4)
       return -1; // out of range
     *pbuf -= 4;
     memcpy(&(s->accum), *pbuf, 4);

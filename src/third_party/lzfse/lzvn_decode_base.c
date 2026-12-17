@@ -654,6 +654,7 @@ eos:
 #if !HAVE_LABELS_AS_VALUES
   case 6:
 #endif
+  UPDATE_GOOD;
   opc_len = 8;
   if (src_len < opc_len)
     return; // source truncated (here we don't need an extra byte for next op
@@ -705,6 +706,7 @@ udef:
   case 222:
   case 223:
 #endif
+  UPDATE_GOOD;
 invalid_match_distance:
 
   return; // we already updated state

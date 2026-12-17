@@ -625,6 +625,21 @@ TEST_CASE("lzfse_decoder", "[support]") {
             LZFSE_DECODER_ERROR);
     REQUIRE(dst_used > 1000 * 28);
 
+    /* A bvx1 block has the bit counts of its literals and its matches in the header as 32-bit numbers, at 28
+     * and 40. This block decodes, and the stream then has no end marker, but not with a count of INT_MAX. */
+    block = lzfse_block(28, 1, 18, std::vector<uint8_t>(8, 0));
+    REQUIRE(lzfse_decoder_lzfse(block.data(), block.size(), dst2.data(), dst2.size(), &src_used, &dst_used, &symbols) ==
+            LZFSE_DECODER_SRC_EMPTY);
+    REQUIRE(dst_used == 28);
+    for (const size_t pos : {28, 40}) {
+        bad = block;
+        const std::vector<uint8_t> int_max = {0xff, 0xff, 0xff, 0x7f};
+        std::copy(int_max.begin(), int_max.end(), bad.begin() + pos);
+        REQUIRE(lzfse_decoder_lzfse(bad.data(), bad.size(), dst2.data(), dst2.size(), &src_used, &dst_used, &symbols) ==
+                LZFSE_DECODER_ERROR);
+        REQUIRE(dst_used == 0);
+    }
+
     /* t07_lzvn.txt's attribute data: 416 bytes of LZVN that decode to 3000 */
     const uint8_t *lzvn = image->get_buf() + 380928 + 16;
     REQUIRE(lzfse_decoder_lzvn(lzvn, 1000, dst.data(), dst.size(), &src_used, &dst_used) == LZFSE_DECODER_OK);
@@ -633,7 +648,16 @@ TEST_CASE("lzfse_decoder", "[support]") {
     REQUIRE(std::string(reinterpret_cast<const char *>(dst.data()) + 1000, 22) == "type7.lzvn@example.com");
     REQUIRE(lzfse_decoder_lzvn(lzvn, 1000, dst.data(), 2999, &src_used, &dst_used) == LZFSE_DECODER_DST_FULL);
     REQUIRE(dst_used == 2999);
+    /* Without all of its 8-byte end marker it does not decode, but the rest counts. So does what comes before
+     * an undefined opcode (0x1E), here two literals. */
     REQUIRE(lzfse_decoder_lzvn(lzvn, 415, dst.data(), dst.size(), &src_used, &dst_used) == LZFSE_DECODER_ERROR);
+    REQUIRE(src_used == 408);
+    REQUIRE(dst_used == 3000);
+    const std::vector<uint8_t> undefined_opcode = {0xE2, 'a', 'b', 0x1E, 0, 0, 0, 0, 0, 0, 0, 0};
+    REQUIRE(lzfse_decoder_lzvn(undefined_opcode.data(), undefined_opcode.size(), dst.data(), dst.size(), &src_used,
+                               &dst_used) == LZFSE_DECODER_ERROR);
+    REQUIRE(src_used == 3);
+    REQUIRE(dst_used == 2);
 
     /* sml_m and lrg_m are matches at the previous match distance. Data whose first match is one of them
      * has no distance yet and does not decode, with or without literals before it (0xE2: two literals):
