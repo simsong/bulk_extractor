@@ -26,6 +26,10 @@ linked from the [historical source map](#historical-source-map).
   With both scanners enabled, DECMPFS processes each input buffer once.
   LZFSE skips only the source ranges for files successfully submitted
   ([#181](https://github.com/simsong/bulk_extractor/issues/181)).
+  After one object encounters an allocation failure, DECMPFS continues
+  looking for later objects on the same page and reports the failure in
+  `alerts.txt`. An affected scan can have missing features. To recover
+  them, restore available memory and rescan into a fresh output directory.
 - `make install` also installs `LICENSE.md`, the texts in `licenses/`, and
   Apple's license for the LZFSE decoder, so the Debian, RPM, and Snap
   packages contain them. Releases have the same texts in
@@ -35,8 +39,9 @@ linked from the [historical source map](#historical-source-map).
   margin at the requested image offset. CLI and stdin HTTP requests can
   retrieve features beyond 16 KiB. A missing compressed object at the
   requested offset produces an error. Replay limits the number of decoder
-  steps with `-M` and allows up to 1 GiB of retained decoded buffers per
-  request. Stdin HTTP and interactive sessions report allocation failures
+  steps with `-M` and defaults to 1 GiB of retained decoded buffers per
+  request. Set `--replay-bytes` at startup to retrieve paths whose decoded
+  ancestors exceed that default. Stdin HTTP and interactive sessions report allocation failures
   and accept subsequent requests. Repeated ZIP paths in a session can
   retrieve the same entry. Replay reads the requested bytes without
   writing carved files.

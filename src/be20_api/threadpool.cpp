@@ -131,6 +131,9 @@ void thread_pool::main_thread_wait()
 
 void thread_pool::push_task(const sbuf_t *sbuf, scanner_t *scanner)
 {
+    // The caller retained this reference for the worker. Failed submission owns its rollback.
+    const auto cancel = [this](const sbuf_t *s) { ss.drop_sbuf_reference(s); };
+    std::unique_ptr<const sbuf_t, decltype(cancel)> pending(sbuf, cancel);
     if (debug) {
         std::cerr << "thread_pool::push_task( ";
         if (sbuf) {
@@ -153,9 +156,8 @@ void thread_pool::push_task(const sbuf_t *sbuf, scanner_t *scanner)
         }
     }
 
-    /* Add to the count */
-    work_queue.push( new work_unit(sbuf, scanner) );
-    if (debug) std::cerr << "added work unit to queue. size=" << work_queue.size() << std::endl;
+    work_queue.emplace(sbuf, scanner);
+    pending.release();                 // the worker now owns the reference
     TO_WORKER.notify_one();
 };
 
@@ -241,10 +243,8 @@ void *worker::run()
             tp.ss.thread_set_status("working");
 
             /* Worker still has the lock */
-            thread_pool::work_unit *wup = tp.work_queue.front();    // get the task
+            wu = tp.work_queue.front();
             tp.work_queue.pop();           // remove it
-            wu = *wup;
-            delete wup;
             tp.freethreads--;           // no longer free
             tp.working_workers++;       // a worker is working
         }

@@ -238,6 +238,7 @@ int bulk_extractor_main( std::ostream &cout, std::ostream &cerr, int argc,char *
         ("find-case-sensitive", "make -f and -F patterns case-sensitive")
         ("G,pagesize",   "page size in bytes", cxxopts::value<std::string>()->default_value(std::to_string(cfg.opt_pagesize )))
         ("g,marginsize", "margin size in bytes", cxxopts::value<std::string>()->default_value(std::to_string(cfg.opt_marginsize )))
+        ("replay-bytes", "maximum retained decoded bytes per forensic path", cxxopts::value<size_t>()->default_value(std::to_string(PrintOptions::DEFAULT_DECODED_BYTES)))
         ("j,threads",    "number of threads", cxxopts::value<int>()->default_value(std::to_string(cfg.num_threads)))
         ("J,no_threads",  "read and process data in the primary thread")
 	("M,max_depth",   "max recursion depth", cxxopts::value<int>()->default_value(std::to_string(scanner_config::DEFAULT_MAX_DEPTH)))
@@ -629,7 +630,7 @@ int bulk_extractor_main( std::ostream &cout, std::ostream &cerr, int argc,char *
         if (p->margin > std::numeric_limits<size_t>::max() - p->pagesize) {
             throw std::invalid_argument("Path replay page size plus margin is too large");
         }
-        path_printer pp(ss, p.get(), cout, p->pagesize + p->margin);
+        path_printer pp(ss, p.get(), cout, p->pagesize + p->margin, result["replay-bytes"].as<size_t>());
         if ( opt_path=="-http" || opt_path=="--http" ){
             pp.process_http( std::cin);
         } else if ( opt_path=="-i" || opt_path=="-" ){

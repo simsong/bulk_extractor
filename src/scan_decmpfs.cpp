@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <exception>
 #include <memory>
 #include <new>
 
@@ -279,13 +280,22 @@ void decmpfs_decode_page(const sbuf_t &sbuf, const found_t &found, ranges_t *use
     table_runs runs(sbuf);
     std::unique_ptr<uint8_t[]> scratch(new uint8_t[CHUNK_SIZE]);
     uint64_t total = 0;                 // bytes decoded
+    std::exception_ptr allocation_failure;
     for (size_t pos = 0; pos < end && total < decmpfs_max_uncompr_total;) {
-        size_t n = decode_fork(sbuf, pos, runs, scratch.get(), found, used, &total, replay);
-        if (n == 0 && buf[pos] == 'f') {
-            n = decode_attribute(sbuf, pos, scratch.get(), found, used, &total, replay);
+        size_t n = 0;
+        try {
+            n = decode_fork(sbuf, pos, runs, scratch.get(), found, used, &total, replay);
+            if (n == 0 && buf[pos] == 'f') {
+                n = decode_attribute(sbuf, pos, scratch.get(), found, used, &total, replay);
+            }
+        } catch (const std::bad_alloc &) {
+            if (replay || allocation_failure) throw;
+            // Continue looking for later objects after a single transient failure.
+            allocation_failure = std::current_exception();
         }
         pos += std::max<size_t>(n, 1);
     }
+    if (allocation_failure) std::rethrow_exception(allocation_failure);
 }
 
 extern "C"

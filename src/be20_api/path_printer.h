@@ -14,6 +14,7 @@
 struct PrintOptions : public std::map<std::string, std::string> {
     static inline const std::string HTTP_EOL {"\r\n"};		// stdout is in binary form
     static inline const size_t DEFAULT_BUFSIZE = 16384;
+    static constexpr size_t DEFAULT_DECODED_BYTES = size_t{1} << 30;
     enum print_mode_t { MODE_NONE = 0, MODE_HEX, MODE_RAW, MODE_HTTP };
     print_mode_t print_mode {MODE_NONE};
     size_t process_path_bufsize {DEFAULT_BUFSIZE};
@@ -21,7 +22,7 @@ struct PrintOptions : public std::map<std::string, std::string> {
     std::string get(std::string key, std::string default_) const;
     void add_rfc822_header(std::ostream &os, std::string line);
     size_t content_length {0};
-    size_t decoded_bytes_remaining {size_t{1} << 30}; // retained decoder output along this request's path
+    size_t decoded_bytes_remaining {DEFAULT_DECODED_BYTES}; // retained decoder output along this request's path
     struct limit_exceeded : std::runtime_error { using std::runtime_error::runtime_error; };
     void require_output_space(uint64_t bytes) const {
         if (bytes > decoded_bytes_remaining) throw limit_exceeded("Path replay exceeds decoded buffer limit");
@@ -33,6 +34,7 @@ class path_printer {
     class scanner_set &ss;
     abstract_image_reader *reader {nullptr};
     const size_t decoder_read_size;     // configured scan page plus margin
+    const size_t replay_bytes;
     std::ostream &out;                  // for output
     path_printer(const path_printer &) = delete;
     path_printer &operator=(const path_printer &) = delete;
@@ -48,7 +50,8 @@ public:;
 
 
     path_printer(scanner_set &ss_, abstract_image_reader *reader_, std::ostream &out,
-                 size_t decoder_read_size_ = PrintOptions::DEFAULT_BUFSIZE);
+                 size_t decoder_read_size_ = PrintOptions::DEFAULT_BUFSIZE,
+                 size_t replay_bytes_ = PrintOptions::DEFAULT_DECODED_BYTES);
     static inline const std::string PRINT {"PRINT"};
     static inline const std::string CONTENT_LENGTH {"Content-Length"};
     static inline const std::string DEFAULT_CONTENT_LENGTH {"4096"};

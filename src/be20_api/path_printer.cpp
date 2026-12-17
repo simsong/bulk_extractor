@@ -72,10 +72,12 @@ std::string path_printer::get_and_remove_token(std::string &path)
     return prefix;
 }
 
-path_printer::path_printer(scanner_set &ss_, abstract_image_reader *reader_, std::ostream &os_, size_t decoder_read_size_):
+path_printer::path_printer(scanner_set &ss_, abstract_image_reader *reader_, std::ostream &os_, size_t decoder_read_size_,
+                           size_t replay_bytes_):
     ss(ss_),
     reader(reader_),
     decoder_read_size(decoder_read_size_),
+    replay_bytes(replay_bytes_),
     out(os_)
 {
     ss.phase_scan();                   // advance to phase scan
@@ -263,6 +265,7 @@ void path_printer::process_path(std::string path)
     /* Just get a path and display it */
 
     PrintOptions po;
+    po.decoded_bytes_remaining = replay_bytes;
     if (ends_with(path,"/r")) {
 	path = path.substr(0,path.size()-2);
 	po.print_mode = PrintOptions::MODE_RAW;
@@ -291,6 +294,7 @@ void path_printer::process_interactive(std::istream &is)
         if (!getline(is, path)) break;
         if (path==".") break;
         PrintOptions po;
+        po.decoded_bytes_remaining = replay_bytes;
         po.print_mode = PrintOptions::MODE_HEX;
         try {
             display_path(path, po);
@@ -312,6 +316,7 @@ void path_printer::process_http(std::istream &is)
         /* get the HTTP query */
         std::string line;		// the specific query
         PrintOptions po;
+        po.decoded_bytes_remaining = replay_bytes;
         po.http_mode  = true;
         po.print_mode = PrintOptions::MODE_HTTP;	// options for this query
 

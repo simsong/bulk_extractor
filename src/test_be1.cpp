@@ -956,6 +956,7 @@ TEST_CASE("lzfse-falls-back-after-decmpfs-handoff-failure", "[scanners]") {
     };
     REQUIRE(received("487424-DECMPFS-0"));         // earlier successful delivery
     REQUIRE_FALSE(received("487440-LZFSE-0"));     // its embedded stream was skipped
+    REQUIRE(received("503808-DECMPFS-0"));         // later fork was still submitted as a file
     REQUIRE(received("495632-LZFSE-0"));           // first chunk of the undelivered fork
     REQUIRE(received("573440-LZFSE-0"));           // later standalone stream
 }

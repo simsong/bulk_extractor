@@ -307,6 +307,7 @@ public:;
     // These are for garbage collection:
     void retain_sbuf(const sbuf_t *sbuf);    // note that sbuf is now in use
     void release_sbuf(const sbuf_t *sbuf);   // decrease reference count and delete if refcount is 0
+    void drop_sbuf_reference(const sbuf_t *sbuf) noexcept; // release ownership without recording completed work
 
     // Scanner Support
     // Management of previously seen data

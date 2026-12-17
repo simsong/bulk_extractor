@@ -87,8 +87,12 @@ An explicit path may invoke a registered scanner even if it is disabled for
 normal scanning.
 Replay accepts up to
 .B \-M
-decoder steps. A request can retain up to 1 GiB of decoded output across
-those steps, in addition to its input window and decoder work buffers.
+decoder steps. The default limit on retained decoded output across those
+steps is 1 GiB, in addition to the input window and decoder work buffers.
+For a scan result with larger decoded ancestors, set
+.B \-\-replay-bytes
+to the required byte count when starting the replay process.
+The setting applies to each request in an interactive or stdin HTTP session.
 .TP
 .B -A, --offset_add \fIBYTES\fR
 Add
