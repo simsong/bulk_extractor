@@ -5,6 +5,8 @@
 #include "scanner_set.h"
 #include "path_printer.h"
 
+#include <memory>
+
 scanner_params::scanner_params(struct scanner_config &sc_, class scanner_set  *ss_,
                                const path_printer *pp_, phase_t phase_, const sbuf_t* sbuf_)
     : sc(sc_), ss(ss_), pp(pp_), phase(phase_), sbuf(sbuf_)
@@ -40,15 +42,9 @@ bool scanner_params::check_previously_processed(const sbuf_t &s) const
 
 void scanner_params::recurse(const sbuf_t* new_sbuf) const {
     if (pp!=nullptr) {                  // we have a path printer; call that instead
-        scanner_params sp_new(*this, new_sbuf, this->pp_path);
-        try {
-            pp->process_sp( sp_new );           // where do we keep the path being processed? In scanner_params...
-        }
-        catch (path_printer::path_printer_finished &e) {
-            delete new_sbuf;                    // make sure it gets deleted
-            throw;                              // and re-throw
-        }
-        delete new_sbuf;                    // and now we are done with it.
+        std::unique_ptr<const sbuf_t> child(new_sbuf);
+        scanner_params sp_new(*this, child.get(), pp_path);
+        pp->process_sp(sp_new);
         return;
     }
 

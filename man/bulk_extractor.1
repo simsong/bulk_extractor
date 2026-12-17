@@ -78,6 +78,13 @@ for interactive input, or
 or
 .B -p --http
 for HTTP input.
+For paths containing DECMPFS or LZFSE, use the same page size
+.RB ( \-G )
+and margin
+.RB ( \-g )
+as the original scan. Replay reads up to that combined size at the image offset.
+An explicit path may invoke a registered scanner even if it is disabled for
+normal scanning.
 .TP
 .B -A, --offset_add \fIBYTES\fR
 Add

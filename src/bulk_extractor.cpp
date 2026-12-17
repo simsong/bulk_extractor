@@ -40,6 +40,7 @@ int _CRT_fmode = _O_BINARY;
 #include "be20_api/utils.h"             // needs config.h
 #include "be20_api/word_and_context_list.h"
 #include "be20_api/path_printer.h"
+#include <limits>
 
 #include "bulk_extractor.h"
 #include "bulk_extractor_logging.h"
@@ -625,7 +626,10 @@ int bulk_extractor_main( std::ostream &cout, std::ostream &cerr, int argc,char *
     /* are we supposed to run the path printer? If so, we can use cout_, since the notify stream won't be running. */
     if ( result.count( "path" ) ) {
         std::string opt_path = result["path"].as<std::string>();
-        path_printer pp( ss, p.get(), cout);
+        if (p->margin > std::numeric_limits<size_t>::max() - p->pagesize) {
+            throw std::invalid_argument("Path replay page size plus margin is too large");
+        }
+        path_printer pp(ss, p.get(), cout, p->pagesize + p->margin);
         if ( opt_path=="-http" || opt_path=="--http" ){
             pp.process_http( std::cin);
         } else if ( opt_path=="-i" || opt_path=="-" ){

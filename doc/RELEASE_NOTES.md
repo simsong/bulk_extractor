@@ -28,6 +28,13 @@ linked from the [historical source map](#historical-source-map).
   packages contain them. Releases have the same texts in
   `bulk_extractor64-licenses.txt`, next to `bulk_extractor64.exe`. The RPM
   license field now lists `BSD-3-Clause`.
+- DECMPFS and LZFSE path replay reads up to the configured scan page plus
+  margin at the requested image offset. CLI and stdin HTTP requests can
+  retrieve features beyond 16 KiB. A missing compressed object at the
+  requested offset produces an error.
+- The LZFSE decoder rejects references to literals or decoding-table entries
+  that the block did not supply. It still supports blocks that reuse tables
+  from earlier in the stream. Some damaged streams now yield fewer features.
 - Stop the path printer (`-p`) once it has printed the path. For a path
   with a nonzero offset after a decoding step, or with two decoding
   steps, the scanner went on decoding the rest of the 16 KiB that the

@@ -15,10 +15,11 @@ class sbuf_t;
  * were decoded are appended to it in order: an attribute's header and data, or
  * a fork's chunk table and the data of each chunk up to the end of its stream.
  * The bytes after that, up to the next chunk, are not part of the file.
+ * Path replay sets at_start_only to decode only the object at offset zero.
  * scan_decmpfs recurses into the decoded data, and scan_lzfse uses the ranges
  * to leave alone the LZFSE streams that scan_decmpfs decodes.
  */
 void decmpfs_decode_page(const sbuf_t &sbuf, const std::function<void(sbuf_t *decoded)> &found,
-                         std::vector<std::pair<size_t, size_t>> *used = nullptr);
+                         std::vector<std::pair<size_t, size_t>> *used = nullptr, bool at_start_only = false);
 
 #endif

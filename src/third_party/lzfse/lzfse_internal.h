@@ -212,6 +212,9 @@ typedef struct {
   uint32_t n_lmd_payload_bytes;
   //  Pointer to the next literal to emit.
   const uint8_t *current_literal;
+  const uint8_t *literal_end; // one past the declared literals in this block
+  // Initialized entries in each table, retained when a V2 header omits its tables.
+  int literal_states, l_states, m_states, d_states;
   //  L, M, D triplet for the match currently being emitted. This is used only
   //  if we need to restart after reaching the end of the destination buffer in
   //  the middle of a literal or match.

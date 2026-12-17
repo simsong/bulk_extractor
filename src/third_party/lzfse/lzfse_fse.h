@@ -600,8 +600,7 @@ void fse_init_encoder_table(int nstates, int nsymbols,
  * Some symbols may have a 0 frequency. In that case they should not be
  * present in the data.
  *
- * @return 0 if OK.
- * @return -1 on failure.
+ * @return Number of initialized entries, or -1 on failure.
  */
 int fse_init_decoder_table(int nstates, int nsymbols,
                            const uint16_t *__restrict freq,
@@ -621,8 +620,9 @@ int fse_init_decoder_table(int nstates, int nsymbols,
  * value bits to read and the base value for each symbol.
  * Some symbols may have a 0 frequency.  In that case they should not be
  * present in the data.
+ * @return Number of initialized entries.
  */
-void fse_init_value_decoder_table(int nstates, int nsymbols,
+int fse_init_value_decoder_table(int nstates, int nsymbols,
                                   const uint16_t *__restrict freq,
                                   const uint8_t *__restrict symbol_vbits,
                                   const int32_t *__restrict symbol_vbase,

@@ -27,7 +27,7 @@ struct PrintOptions : public std::map<std::string, std::string> {
 class path_printer {
     class scanner_set &ss;
     abstract_image_reader *reader {nullptr};
-    mutable std::stringstream os {};    // for temp creation
+    const size_t decoder_read_size;     // configured scan page plus margin
     std::ostream &out;                  // for output
     path_printer(const path_printer &) = delete;
     path_printer &operator=(const path_printer &) = delete;
@@ -42,7 +42,8 @@ public:;
 
 
 
-    path_printer(scanner_set &ss_, abstract_image_reader *reader_, std::ostream &out);
+    path_printer(scanner_set &ss_, abstract_image_reader *reader_, std::ostream &out,
+                 size_t decoder_read_size_ = PrintOptions::DEFAULT_BUFSIZE);
     static inline const std::string PRINT {"PRINT"};
     static inline const std::string CONTENT_LENGTH {"Content-Length"};
     static inline const std::string DEFAULT_CONTENT_LENGTH {"4096"};

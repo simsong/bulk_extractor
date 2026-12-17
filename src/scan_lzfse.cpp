@@ -172,7 +172,7 @@ void scan_lzfse(scanner_params &sp)
             return;
         }
         const uint8_t *buf = sbuf.get_buf();
-        const size_t end = std::min(sbuf.pagesize, sbuf.bufsize - 3); // a stream must start in the page
+        const size_t end = std::min(sp.pp ? size_t{1} : sbuf.pagesize, sbuf.bufsize - 3); // a stream must start in the page
 
         /* When scan_decmpfs is enabled, the streams in the ranges that it decodes
          * are left alone here, so that they are not reported twice. That holds
@@ -183,7 +183,7 @@ void scan_lzfse(scanner_params &sp)
          * a stream is found.
          */
         std::vector<std::pair<size_t, size_t>> skip;
-        bool skip_known = !decmpfs_enabled;
+        bool skip_known = sp.pp || !decmpfs_enabled;
         size_t k = 0;                   // skip[k] is the first range that ends after i
 
         /* A buffer can hold many streams that do not decode, each of which reads

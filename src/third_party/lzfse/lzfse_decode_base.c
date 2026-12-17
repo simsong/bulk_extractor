@@ -194,9 +194,11 @@ static int lzfse_decode_lmd(lzfse_decoder_state *s) {
     if (res) {
       goto DecodeError;
     }
+    if (l_state >= bs->l_states || m_state >= bs->m_states || d_state >= bs->d_states)
+      goto DecodeError;
     L = fse_value_decode(&l_state, bs->l_decoder, &in);
     assert(l_state < LZFSE_ENCODE_L_STATES);
-    if ((lit + L) >= (bs->literals + LZFSE_LITERALS_PER_BLOCK + 64)) {
+    if (L > bs->literal_end - lit) {
       goto DecodeError;
     }
     res = fse_in_flush2(&in, &src, src_start);
@@ -445,18 +447,22 @@ int lzfse_decode(lzfse_decoder_state *s) {
             &(s->compressed_lzfse_block_state);
         bs->n_lmd_payload_bytes = header1.n_lmd_payload_bytes;
         bs->n_matches = header1.n_matches;
-        fse_init_decoder_table(LZFSE_ENCODE_LITERAL_STATES,
-                               LZFSE_ENCODE_LITERAL_SYMBOLS,
-                               header1.literal_freq, bs->literal_decoder);
-        fse_init_value_decoder_table(
-            LZFSE_ENCODE_L_STATES, LZFSE_ENCODE_L_SYMBOLS, header1.l_freq,
-            l_extra_bits, l_base_value, bs->l_decoder);
-        fse_init_value_decoder_table(
-            LZFSE_ENCODE_M_STATES, LZFSE_ENCODE_M_SYMBOLS, header1.m_freq,
-            m_extra_bits, m_base_value, bs->m_decoder);
-        fse_init_value_decoder_table(
-            LZFSE_ENCODE_D_STATES, LZFSE_ENCODE_D_SYMBOLS, header1.d_freq,
-            d_extra_bits, d_base_value, bs->d_decoder);
+        bs->literal_end = bs->literals + header1.n_literals;
+        if (magic != LZFSE_COMPRESSEDV2_BLOCK_MAGIC ||
+            header_size != offsetof(lzfse_compressed_block_header_v2, freq)) {
+          bs->literal_states = fse_init_decoder_table(
+              LZFSE_ENCODE_LITERAL_STATES, LZFSE_ENCODE_LITERAL_SYMBOLS,
+              header1.literal_freq, bs->literal_decoder);
+          bs->l_states = fse_init_value_decoder_table(
+              LZFSE_ENCODE_L_STATES, LZFSE_ENCODE_L_SYMBOLS, header1.l_freq,
+              l_extra_bits, l_base_value, bs->l_decoder);
+          bs->m_states = fse_init_value_decoder_table(
+              LZFSE_ENCODE_M_STATES, LZFSE_ENCODE_M_SYMBOLS, header1.m_freq,
+              m_extra_bits, m_base_value, bs->m_decoder);
+          bs->d_states = fse_init_value_decoder_table(
+              LZFSE_ENCODE_D_STATES, LZFSE_ENCODE_D_SYMBOLS, header1.d_freq,
+              d_extra_bits, d_base_value, bs->d_decoder);
+        }
 
         // Decode literals
         {
@@ -474,6 +480,9 @@ int lzfse_decode(lzfse_decoder_state *s) {
 
           for (uint32_t i = 0; i < header1.n_literals; i += 4) // n_literals is multiple of 4
           {
+            if (state0 >= bs->literal_states || state1 >= bs->literal_states ||
+                state2 >= bs->literal_states || state3 >= bs->literal_states)
+              return LZFSE_STATUS_ERROR;
 #if FSE_IOSTREAM_64
             if (fse_in_flush(&in, &buf, buf_start) != 0)
               return LZFSE_STATUS_ERROR; // [57, 64] bits

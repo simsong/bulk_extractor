@@ -1247,8 +1247,10 @@ static std::string decmpfs_apfs_bytes(size_t pos, size_t size)
 }
 
 /* An LZFSE block of 40000 literals and no matches, so they are decoded but not written */
-static const std::string LITERALS_BLOCK("bvx2\0\0\0\0\x40\x9C\0\0\0\0\0\x70\0\0\0\0\0\x08\0\x70\x20\0\0\0\0\0\0\0"
-                                        "\0\0\0\0\0\0\0\0", 40);
+static const std::string LITERALS_BLOCK = [] {
+    const auto block = lzfse_block(40000, 0, 0, std::vector<uint8_t>(8, 0));
+    return std::string(block.begin(), block.end());
+}();
 
 /* Run bulk_extractor on input with the limit (decmpfs_max_uncompr_total or lzfse_max_uncompr_total) set to
  * total, and return how many lines of email.txt contain feature */
@@ -1310,7 +1312,7 @@ TEST_CASE("e2e-lzfse-max-uncompr-total-damaged", "[end-to-end]") {
 TEST_CASE("e2e-lzfse-too-many-symbols", "[end-to-end]") {
     /* A stream with more literals and matches than its output needs is cut off before the block that brings
      * it there, and the rest is decoded as another stream. With a limit of 1000 bytes of output, that is the
-     * second of these blocks of literals, at 75. */
+     * second of these independently decodable blocks of literals. */
     const auto input = NamedTemporaryDirectory() / "symbols.raw";
     const std::string end = "bvx$";
     std::ofstream(input, std::ios::binary)
@@ -1318,7 +1320,7 @@ TEST_CASE("e2e-lzfse-too-many-symbols", "[end-to-end]") {
         << std::string("bvx-\x1B\0\0\0", 8) << " after.blocks@example.com  " << end;
     auto email = decmpfs_e2e_email({}, 256 * 1024 * 1024, 1000, input);
     REQUIRE(requireFeature(email, "0-LZFSE-1\tbefore.block@example.com"));
-    REQUIRE(requireFeature(email, "75-LZFSE-1\tafter.blocks@example.com"));
+    REQUIRE(requireFeature(email, std::to_string(35 + LITERALS_BLOCK.size()) + "-LZFSE-1\tafter.blocks@example.com"));
     email = decmpfs_e2e_email({}, 256 * 1024 * 1024, 256 * 1024 * 1024, input);    // and back to the default
     REQUIRE(requireFeature(email, "0-LZFSE-1\tbefore.block@example.com"));
     REQUIRE(requireFeature(email, "0-LZFSE-28\tafter.blocks@example.com"));
@@ -1636,10 +1638,11 @@ TEST_CASE("path-printer-decmpfs", "[path_printer]") {
 
     auto reader = image_process::open( sc.input_fname, false, 65536, 65536 );
     std::stringstream str;
-    class path_printer pp(ss, reader.get(), str);
+    class path_printer pp(ss, reader.get(), str, reader->pagesize + reader->margin);
     for (const auto &[path, printed] : std::vector<std::pair<std::string, std::string>>{
              {"380928-DECMPFS-1000:22/r", "22\r\ntype7.lzvn@example.com"},        // type 7
              {"483328-DECMPFS-9000:23/r", "23\r\ntype8.slack@example.com"},       // type 8
+             {"413696-DECMPFS-66036:24/r", "24\r\ntype8.stored@example.com"},     // second chunk after 64 KiB of stored bytes
              {"487424-DECMPFS-1000:24/r", "24\r\ntype11.lzfse@example.com"},      // type 11
              {"495616-DECMPFS-140000:25/r", "25\r\ntype12.chunk2@example.com"},   // type 12, in its third chunk
              {"485734-LZFSE-1000:24/r", "24\r\nin.the.slack@example.com"}}) {     // the stream in t08_slack.txt's slack
@@ -1647,4 +1650,33 @@ TEST_CASE("path-printer-decmpfs", "[path_printer]") {
         pp.process_path(path);
         REQUIRE(str.str() == printed);
     }
+}
+
+TEST_CASE("replay-long-stored-lzfse", "[path_printer]") {
+    const auto input = NamedTemporaryDirectory() / "long-stream.raw";
+    const std::string marker = "stored.lzfse@example.com";
+    std::string payload(32768, ' ');
+    payload.replace(24000, marker.size(), marker);
+    std::ofstream(input, std::ios::binary) << "padding" << std::string("bvx-\0\x80\0\0", 8) << payload << "bvx$";
+
+    const std::string filename = input.string();
+    const char *args[] = {"bulk_extractor", "-x", "lzfse", "-G", "16k", "-g", "20k",
+                          "-p", "7-LZFSE-24000:24/r", filename.c_str(), nullptr};
+    std::stringstream output;
+    REQUIRE(run_be(output, std::cerr, args) == 0);
+    REQUIRE(output.str() == "24\r\n" + marker);
+
+    scanner_config sc;
+    scanner_set ss(sc, feature_recorder_set::flags_disabled(), nullptr);
+    ss.add_scanners(scanners_builtin);
+    ss.apply_scanner_commands();
+    auto reader = image_process::open(input, false, 16384, 20480);
+    output.str("");
+    path_printer printer(ss, reader.get(), output, reader->pagesize + reader->margin);
+    std::istringstream requests("GET /0-LZFSE-24000 HTTP/1.1\r\n\r\n"
+                                "GET /7-LZFSE-24000 HTTP/1.1\r\nRange: bytes=0-23\r\n\r\n");
+    printer.process_http(requests);
+    REQUIRE(output.str() == "HTTP/1.1 404 Path unavailable\r\nContent-Length: 0\r\n\r\n"
+                            "Content-Length: 24\r\nContent-Range: bytes 0-23\r\n"
+                            "X-Range-Available: bytes 0-8767\r\n\r\n" + marker);
 }

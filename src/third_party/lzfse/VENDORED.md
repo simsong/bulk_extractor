@@ -59,11 +59,16 @@ the command-line tool and `lzfse_decode.c` (`lzfse_decode_buffer()`, which
   (and up to three literals per block as padding), but a 40-byte block can have
   40,000 literals that it does not use and 10,000 empty matches, and 1 MB of
   such blocks takes more than a second to decode and writes nothing.
+- The block decoder and FSE table initializers now bound
+  literal copies by the current block's declared literal count. Track the
+  initialized entries in each decoding table and check the state before a
+  lookup. An underfilled table can still decode a block that uses only its
+  initialized entries. A V2 block that omits tables reuses both the preceding
+  tables and their bounds. An invalid reference ends decoding under the
+  scanners' existing error-handling rules.
 
-Only three of these can change what decodes: the distance check, for data whose
-first match is an `sml_m` or `lrg_m`; the limit on literals and matches, for
-data that has more of them than its output needs; and the position before a
-cut-off end marker or an undefined opcode, for data that fills the output
-exactly there.
+The distance check, the limit on literals and matches, and the saved position
+before an invalid or incomplete LZVN opcode can also change which damaged
+streams decode.
 
 To see the changes, compare this directory with the upstream revision above.

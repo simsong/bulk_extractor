@@ -563,8 +563,8 @@ TEST_CASE("sbuf_decompress_zlib_new", "[support]") {
  * matches all have the length 0, the distance 1 and l_symbol as the symbol for the number of literals
  * before them: 0 is none, 18 is 28 plus a 5-bit number from the payload, 19 is 60 plus an 8-bit one.
  */
-static std::vector<uint8_t> lzfse_block(uint16_t n_literals, uint16_t n_matches, size_t l_symbol,
-                                        const std::vector<uint8_t> &payload)
+std::vector<uint8_t> lzfse_block(uint16_t n_literals, uint16_t n_matches, size_t l_symbol,
+                                 const std::vector<uint8_t> &payload)
 {
     std::vector<uint8_t> block(772 + payload.size());    // see lzfse_compressed_block_header_v1
     auto put = [&block](size_t pos, size_t val) {
@@ -578,6 +578,7 @@ static std::vector<uint8_t> lzfse_block(uint16_t n_literals, uint16_t n_matches,
     put(50 + 2 * l_symbol, 64);         // each table gives all of its states to one symbol
     put(90, 64);
     put(130 + 2 * 1, 256);
+    put(258, 1024);                     // every literal state decodes to byte zero
     std::copy(payload.begin(), payload.end(), block.begin() + 772);
     return block;
 }
@@ -613,12 +614,12 @@ TEST_CASE("lzfse_decoder", "[support]") {
     REQUIRE(lzfse_decoder_lzfse(bad.data(), bad.size(), dst.data(), dst.size(), &src_used, &dst_used, &symbols) ==
             LZFSE_DECODER_ERROR);
     REQUIRE(dst_used == 3135);
-    /* ... more literals than a block can have (after 127 matches of 315 literals each), ... */
+    /* ... more than the 40000 declared literals (126 complete matches of 315 literals each), ... */
     std::vector<uint8_t> dst2(65536);
     auto block = lzfse_block(40000, 200, 19, std::vector<uint8_t>(144, 0xff));
     REQUIRE(lzfse_decoder_lzfse(block.data(), block.size(), dst2.data(), dst2.size(), &src_used, &dst_used, &symbols) ==
             LZFSE_DECODER_ERROR);
-    REQUIRE(dst_used == 127 * 315);
+    REQUIRE(dst_used == (40000 / 315) * 315);
     /* ... and more bits than there are. How many matches decode before that depends on the bit reader. */
     block = lzfse_block(40000, 10000, 18, std::vector<uint8_t>(8, 0));
     REQUIRE(lzfse_decoder_lzfse(block.data(), block.size(), dst2.data(), dst2.size(), &src_used, &dst_used, &symbols) ==
@@ -715,6 +716,7 @@ TEST_CASE("lzfse_decoder_symbols", "[support]") {
     auto blocks = lzfse_block(40000, 0, 0, std::vector<uint8_t>(8, 0));
     const std::vector<uint8_t> bvx2 = {'b', 'v', 'x', '2', 0, 0, 0, 0, 0x40, 0x9C, 0, 0, 0, 0, 0, 0x70, 0, 0, 0, 0,
                                        0, 8, 0, 0x70, 32, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    REQUIRE(decode(bvx2, 35000) == LZFSE_DECODER_ERROR); // no preceding table to reuse
     blocks.insert(blocks.end(), bvx2.begin(), bvx2.end());
     blocks.insert(blocks.end(), bvx2.begin(), bvx2.end());
     /* A stream can have two symbols per byte of output space, and 50000 more. With one byte less the third

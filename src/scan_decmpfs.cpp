@@ -265,10 +265,10 @@ size_t decode_fork(const sbuf_t &sbuf, size_t pos, table_runs &runs, uint8_t *sc
 /* One pass in order of position, so that a forensic path that starts at an
  * attribute or a fork decodes that object first when it is printed.
  */
-void decmpfs_decode_page(const sbuf_t &sbuf, const found_t &found, ranges_t *used)
+void decmpfs_decode_page(const sbuf_t &sbuf, const found_t &found, ranges_t *used, bool at_start_only)
 {
     const uint8_t *buf = sbuf.get_buf();
-    const size_t end = std::min(sbuf.pagesize, sbuf.bufsize);
+    const size_t end = std::min(at_start_only ? size_t{1} : sbuf.pagesize, sbuf.bufsize);
     table_runs runs(sbuf);
     std::unique_ptr<uint8_t[]> scratch(new uint8_t[CHUNK_SIZE]);
     uint64_t total = 0;                 // bytes decoded
@@ -301,7 +301,7 @@ void scan_decmpfs(scanner_params &sp)
     case scanner_params::PHASE_SCAN:
         decmpfs_decode_page(*sp.sbuf, [&sp](sbuf_t *decoded) {
             sp.recurse(decoded);        // recurse frees the sbuf
-        });
+        }, nullptr, sp.pp != nullptr);
         return;
 
     case scanner_params::PHASE_INIT2:

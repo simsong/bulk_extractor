@@ -6,6 +6,8 @@
 #include "utils.h"
 #include "formatter.h"
 
+#include <memory>
+
 std::string PrintOptions::get(std::string key, std::string default_) const
 {
     auto search = this->find(key);
@@ -38,7 +40,7 @@ std::string path_printer::lowerstr(const std::string str)
 {
     std::string ret;
     for (auto ch:str){
-	ret.push_back(tolower(ch));
+	ret.push_back(static_cast<char>(tolower(static_cast<unsigned char>(ch))));
     }
     return ret;
 }
@@ -68,9 +70,10 @@ std::string path_printer::get_and_remove_token(std::string &path)
     return prefix;
 }
 
-path_printer::path_printer(scanner_set &ss_, abstract_image_reader *reader_, std::ostream &os_):
+path_printer::path_printer(scanner_set &ss_, abstract_image_reader *reader_, std::ostream &os_, size_t decoder_read_size_):
     ss(ss_),
     reader(reader_),
+    decoder_read_size(decoder_read_size_),
     out(os_)
 {
     ss.phase_scan();                   // advance to phase scan
@@ -85,7 +88,7 @@ void path_printer::process_sp(const scanner_params &sp) const
      * 2c. if next part is a string, strip it and run that scanner. It will make a recursive call.
            when recurse() is called, it should call the this path_printer recursively!
      * 3. When we print, throw an exception following the printing to prevent continued analysis of buffer.
-     * 4. We catch the exception. This way the sbufs never need to be deleted, so we can allocate them on the stack.
+     * 4. display_path catches completion after the recursive calls and their buffers unwind.
      */
 
     std::string new_path = sp.pp_path;
@@ -99,44 +102,48 @@ void path_printer::process_sp(const scanner_params &sp) const
 
         const auto it2 = sp.pp_po->find("Range");
 	if (it2!=sp.pp_po->end()){
-	    if (it2->second[5]=='='){
+	    if (it2->second.compare(0, 6, "bytes=") == 0){
 		size_t dash = it2->second.find('-');
                 std::string v1 = it2->second.substr(6,dash-6);
-                std::string v2 = it2->second.substr(dash+1);
-		print_start = stoi64(v1);
-		content_length = stoi64(v2)-print_start+1;
+                if (dash != std::string::npos) {
+                    const auto last = stoi64(it2->second.substr(dash + 1));
+                    print_start = stoi64(v1);
+                    if (last >= 0 && static_cast<uint64_t>(last) >= print_start)
+                        content_length = static_cast<uint64_t>(last) - print_start + 1;
+                }
 	    }
 	} else {
             print_start = 0;
             content_length = stoi64( sp.pp_po->get(CONTENT_LENGTH, DEFAULT_CONTENT_LENGTH));
         }
 
-	if (print_start > sp.sbuf->bufsize){
-	    content_length = 0;			// can't print anything
-	}
-
-	if (content_length>0 && print_start+content_length > sp.sbuf->bufsize){
-	    content_length = sp.sbuf->bufsize-print_start;
-	}
-
-        if (sp.pp_po->content_length!=0) {
+        if (sp.pp_po->content_length != 0) {
             content_length = sp.pp_po->content_length;
         }
+        const uint64_t available = sp.sbuf->bufsize - std::min<uint64_t>(print_start, sp.sbuf->bufsize);
+        content_length = std::min(content_length, available);
 
 	switch (sp.pp_po->print_mode){
 	case PrintOptions::MODE_HTTP:
-	    os << "Content-Length: "		<< content_length  << PrintOptions::HTTP_EOL;
-	    os << "Content-Range: bytes "	<< print_start << "-" << print_start+content_length-1 << PrintOptions::HTTP_EOL;
-	    os << "X-Range-Available: bytes " << 0 << "-" << sp.sbuf->bufsize-1 << PrintOptions::HTTP_EOL;
-	    os << PrintOptions::HTTP_EOL;
-	    sp.sbuf->raw_dump(os, print_start, content_length); // send to stdout as binary
+	    out << "Content-Length: "		<< content_length  << PrintOptions::HTTP_EOL;
+            if (content_length) {
+                out << "Content-Range: bytes " << print_start << "-" << print_start + content_length - 1;
+            } else {
+                out << "Content-Range: bytes */" << sp.sbuf->bufsize;
+            }
+            out << PrintOptions::HTTP_EOL << "X-Range-Available: bytes ";
+            if (sp.sbuf->bufsize) out << "0-" << sp.sbuf->bufsize - 1;
+            else out << "*/0";
+            out << PrintOptions::HTTP_EOL;
+	    out << PrintOptions::HTTP_EOL;
+	    sp.sbuf->raw_dump(out, print_start, content_length); // send to stdout as binary
 	    break;
 	case PrintOptions::MODE_RAW:
-	    os << content_length << PrintOptions::HTTP_EOL;
-	    sp.sbuf->raw_dump(os, print_start, content_length); // send to stdout as binary
+	    out << content_length << PrintOptions::HTTP_EOL;
+	    sp.sbuf->raw_dump(out, print_start, content_length); // send to stdout as binary
 	    break;
 	case PrintOptions::MODE_HEX:
-	    sp.sbuf->hex_dump(os, print_start, content_length);
+	    sp.sbuf->hex_dump(out, print_start, content_length);
 	    break;
 	case PrintOptions::MODE_NONE:
 	    break;
@@ -144,42 +151,23 @@ void path_printer::process_sp(const scanner_params &sp) const
         throw path_printer_finished();   // our job here is done
     }
     /* If we are in an offset block, process recursively with the offset */
-    if (isdigit(prefix[0])){
+    if (isdigit(static_cast<unsigned char>(prefix[0]))){
 	size_t offset = stoi64(std::move(prefix));
 	if ( offset > sp.sbuf->bufsize ){
             throw std::runtime_error(Formatter() << "Error: " << new_path << " only has "
                                      << sp.sbuf->bufsize << " bytes; can't offset to " << offset);
 	}
-        sbuf_t *child = sp.sbuf->new_slice(pos0_t(new_path), offset, (size_t)(sp.sbuf->bufsize - offset));
-        try {
-            scanner_params sp2(sp, child, new_path);
-            process_sp( sp2 );
-        } catch (path_printer_finished &e) {
-            delete child;
-            throw;                      // stop the scanner that decoded sp.sbuf too
-        }
-        delete child;
+        std::unique_ptr<sbuf_t> child(sp.sbuf->new_slice(pos0_t(new_path), offset, sp.sbuf->bufsize - offset));
+        scanner_params sp2(sp, child.get(), new_path);
+        process_sp(sp2);
 	return;
     }
     /* Find the scanner and use it */
     auto *s = sp.ss->get_scanner_by_name(lowerstr(prefix));
-    if (!s) {
-        // TODO: send a better error message out?
-        std::cerr << "Unknown scanner in path: '" << prefix << "'\n";
-        return;
-    }
-    // we use the slice method because .. well, it works!
-    sbuf_t *child = sp.sbuf->new_slice(pos0_t(), 0, sp.sbuf->bufsize);
-    try {
-        // when the scanner calls sp.recurse(), it will cause
-        // additional decoding or the printing to take place.
-        scanner_params sp2(sp, child, new_path);
-        (*s)(sp2);
-    } catch (path_printer_finished &e) {
-        delete child;
-        throw;                          // and the scanners that decoded the buffers that contain this one
-    }
-    delete child;
+    if (!s) throw scanner_set::NoSuchScanner(prefix);
+    std::unique_ptr<sbuf_t> child(sp.sbuf->new_slice(pos0_t(), 0, sp.sbuf->bufsize));
+    scanner_params sp2(sp, child.get(), new_path);
+    (*s)(sp2);
 }
 
 /**
@@ -189,27 +177,34 @@ void path_printer::process_sp(const scanner_params &sp) const
 
 void path_printer::display_path(std::string path, const PrintOptions &po) const
 {
-    if ( reader==nullptr) {
+    if (reader == nullptr) {
 	if (po.http_mode) {
-	    os << "HTTP/1.1 502 Filename not provided" << PrintOptions::HTTP_EOL << PrintOptions::HTTP_EOL;
+	    out << "HTTP/1.1 502 Filename not provided" << PrintOptions::HTTP_EOL << PrintOptions::HTTP_EOL;
 	} else {
-            os << "Filename not provided\n";
+            out << "Filename not provided\n";
 	}
         return;
     }
 
     std::string  prefix = get_and_remove_token(path);
-    int64_t offset = stoi64(prefix);
-
-    /* Get the offset into the buffer process */
-    sbuf_t  *sbufp = sbuf_t::sbuf_malloc( pos0_t("", offset), po.process_path_bufsize, po.process_path_bufsize);
-    ssize_t count = reader->pread( reinterpret_cast<char *>(sbufp->malloc_buf()), po.process_path_bufsize, offset);
-    if (count<0){
-        os << strerror(errno) << " (Read Error)\n";
-        delete sbufp;
-	return;
+    const uint64_t offset = stoi64(prefix);
+    const auto steps = "-" + lowerstr(path) + "-";
+    size_t read_size = po.process_path_bufsize;
+    if (steps.find("-lzfse-") != std::string::npos || steps.find("-decmpfs-") != std::string::npos) {
+        read_size = decoder_read_size;
     }
-    sbufp = sbufp->realloc(count);       // resize to what was read
+    const int64_t image_size = reader->image_size();
+    if (image_size >= 0) {
+        const auto size = static_cast<uint64_t>(image_size);
+        read_size = std::min<uint64_t>(read_size, size - std::min(offset, size));
+    }
+    std::unique_ptr<sbuf_t> storage(sbuf_t::sbuf_malloc(pos0_t("", offset), read_size, read_size));
+    const ssize_t count = read_size ? reader->pread(storage->malloc_buf(), read_size, offset) : 0;
+    if (count < 0) {
+        out << strerror(errno) << " (Read Error)\n";
+        return;
+    }
+    const sbuf_t input(*storage, 0, static_cast<size_t>(count));
 
     /* make up a feature recorder set and with a disabled feature recorder.
      * Then we call the path printer, which throws an exception after the printing
@@ -226,15 +221,15 @@ void path_printer::display_path(std::string path, const PrintOptions &po) const
     /* When we recurse, we store the path we are decoding and the print options in the scanner_params */
 
     feature_recorder_set fs(flags, sc);
-    scanner_params sp(sc, &ss, this, scanner_params::phase_t::PHASE_SCAN, sbufp);
+    scanner_params sp(sc, &ss, this, scanner_params::phase_t::PHASE_SCAN, &input);
     sp.pp_po   = &po;
     sp.pp_path = path+"-PRINT";
     try {
         process_sp(sp);
-    } catch (path_printer_finished &e) {
-        // nothing to do after printing is finished!
+    } catch (const path_printer_finished &) {
+        return;
     }
-    delete sbufp;
+    throw std::runtime_error("Cannot replay forensic path " + prefix + "-" + path + " within the input window");
 }
 
 
@@ -266,8 +261,6 @@ void path_printer::process_path(std::string path)
     }
 
     display_path(path, po);
-    out << os.str();
-    os.str(std::string());
 }
 
 
@@ -276,13 +269,19 @@ void path_printer::process_interactive(std::istream &is)
     out << "Path Interactive Mode: (enter '.' to abort)\n";
     std::string path;
     while (!is.eof()) {
-        getline(is, path);
-        if (is.eof()) break;
+        if (!getline(is, path)) break;
         if (path==".") break;
         PrintOptions po;
         po.print_mode = PrintOptions::MODE_HEX;
-        display_path(path, po);
-    };
+        try {
+            display_path(path, po);
+        } catch (const scanner_set::NoSuchScanner &error) {
+            out << "Unknown scanner: " << error.what() << '\n';
+        } catch (const std::runtime_error &error) {
+            out << error.what() << '\n';
+        }
+        out.flush();
+    }
     return;
 }
 
@@ -295,7 +294,7 @@ void path_printer::process_http(std::istream &is)
         po.http_mode  = true;
         po.print_mode = PrintOptions::MODE_HTTP;	// options for this query
 
-        getline(is, line);
+        if (!getline(is, line)) return;
         truncate_at(line,'\r');         // truncate at \r if we end with \r\n
         if (line.substr(0,4)!="GET "){
             out << "HTTP/1.1 501 Method not implemented" << PrintOptions::HTTP_EOL << PrintOptions::HTTP_EOL;
@@ -310,22 +309,32 @@ void path_printer::process_http(std::istream &is)
 
         /* Get the additional header options */
         do {
-            getline(is,line);
+            if (!getline(is,line)) return;
             truncate_at(line,'\r');
             if (line.size()==0) break;         // newline
             po.add_rfc822_header(out, line);
         } while(true);
 
         /* Process some specific URLs */
-        if (p2=="/info"){
+        if (p2=="/info" && reader){
             out << "X-Image-Size: " << reader->image_size() << PrintOptions::HTTP_EOL;
             out << "X-Image-Filename: " << reader->image_fname() << PrintOptions::HTTP_EOL;
             out << "Content-Length: 0" << PrintOptions::HTTP_EOL;
-            out << PrintOptions::HTTP_EOL;
+            out << PrintOptions::HTTP_EOL << std::flush;
             continue;
         }
 
         /* Ready to go with path and options */
-        display_path(p2, po);
+        if (!p2.empty() && p2.front() == '/') p2.erase(0, 1);
+        try {
+            display_path(p2, po);
+        } catch (const scanner_set::NoSuchScanner &) {
+            out << "HTTP/1.1 404 Unknown scanner" << PrintOptions::HTTP_EOL
+                << "Content-Length: 0" << PrintOptions::HTTP_EOL << PrintOptions::HTTP_EOL;
+        } catch (const std::runtime_error &) {
+            out << "HTTP/1.1 404 Path unavailable" << PrintOptions::HTTP_EOL
+                << "Content-Length: 0" << PrintOptions::HTTP_EOL << PrintOptions::HTTP_EOL;
+        }
+        out.flush();
     }
 }

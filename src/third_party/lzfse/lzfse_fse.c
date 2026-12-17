@@ -94,7 +94,7 @@ int fse_init_decoder_table(int nstates, int nsymbols,
     }
   }
 
-  return 0; // OK
+  return sum_of_freq;
 }
 
 // Initialize value decoder table T[NSTATES].
@@ -106,11 +106,12 @@ int fse_init_decoder_table(int nstates, int nsymbols,
 // bits to read and the base value for each symbol.
 // Some symbols may have a 0 frequency.  In that case, they should not be
 // present in the data.
-void fse_init_value_decoder_table(int nstates, int nsymbols,
+int fse_init_value_decoder_table(int nstates, int nsymbols,
                                   const uint16_t *__restrict freq,
                                   const uint8_t *__restrict symbol_vbits,
                                   const int32_t *__restrict symbol_vbase,
                                   fse_value_decoder_entry *__restrict t) {
+  const fse_value_decoder_entry *begin = t;
   assert(nsymbols <= 256);
   assert(fse_check_freq(freq, nsymbols, nstates) == 0);
 
@@ -144,6 +145,7 @@ void fse_init_value_decoder_table(int nstates, int nsymbols,
       t++;
     }
   }
+  return (int)(t - begin);
 }
 
 // Remove states from symbols until the correct number of states is used.
