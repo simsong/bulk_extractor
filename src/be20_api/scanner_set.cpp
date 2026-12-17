@@ -609,10 +609,7 @@ void scanner_set::apply_scanner_commands() {
 
 bool scanner_set::is_scanner_enabled(const std::string& name)
 {
-    scanner_t* scanner = get_scanner_by_name(name);
-    {
-        return enabled_scanners.find(scanner) != enabled_scanners.end();
-    }
+    return is_scanner_enabled(get_scanner_by_name(name));
 }
 
 // put the enabled scanners into the vector

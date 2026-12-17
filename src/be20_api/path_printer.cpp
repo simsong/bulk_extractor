@@ -235,6 +235,7 @@ void path_printer::display_path(std::string path, const PrintOptions &po) const
     flags.disabled = true;
     flags.no_alert = true;
     scanner_config sc;                  // defaults to NO_INPUT, NO_OUTPUT
+    sc.dedupe_mode = scanner_config::dedupe_mode_t::NONE; // each explicit path must be replayable
 
     /* When we recurse, we store the path we are decoding and the print options in the scanner_params */
 
@@ -293,6 +294,8 @@ void path_printer::process_interactive(std::istream &is)
         po.print_mode = PrintOptions::MODE_HEX;
         try {
             display_path(path, po);
+        } catch (const std::bad_alloc &) {
+            out << "Insufficient memory to replay path\n";
         } catch (const scanner_set::NoSuchScanner &error) {
             out << "Unknown scanner: " << error.what() << '\n';
         } catch (const std::runtime_error &error) {

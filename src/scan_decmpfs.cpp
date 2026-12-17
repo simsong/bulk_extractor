@@ -29,6 +29,7 @@
 
 #include "be20_api/scanner_params.h"
 #include "be20_api/path_printer.h"
+#include "bulk_extractor_scanners.h"
 #include "lzfse_decoder.h"
 #include "scan_decmpfs.h"
 
@@ -148,8 +149,8 @@ size_t decode_attribute(const sbuf_t &sbuf, size_t pos, uint8_t *scratch, const 
                     total) == 0) {
         return 0;
     }
-    add_range(used, pos, pos + HEADER_SIZE + src_used);
     found(decoded.release());
+    add_range(used, pos, pos + HEADER_SIZE + src_used);
     return HEADER_SIZE + src_used;      // the inline data is not searched again
 }
 
@@ -235,14 +236,15 @@ size_t decode_fork(const sbuf_t &sbuf, size_t pos, table_runs &runs, uint8_t *sc
     if (ndecode == 0) {
         return 0;
     }
-    if (replay) replay->require_output_space(ndecode * CHUNK_SIZE);
-    std::unique_ptr<sbuf_t> decoded(
-        sbuf_t::sbuf_malloc(sbuf.pos0 + pos + "DECMPFS", ndecode * CHUNK_SIZE, ndecode * CHUNK_SIZE));
+    const size_t capacity = nchunks == 1 ? first_n : ndecode * CHUNK_SIZE;
+    if (replay) replay->require_output_space(capacity);
+    std::unique_ptr<sbuf_t> decoded(sbuf_t::sbuf_malloc(sbuf.pos0 + pos + "DECMPFS", capacity, capacity));
     uint8_t *dst = static_cast<uint8_t *>(decoded->malloc_buf());
     memcpy(dst, scratch, first_n);
     size_t written = first_n;
     size_t fork_used = first_end;       // the table and the chunks decoded
-    add_range(used, pos, pos + table_size + first_used);
+    ranges_t chunks;
+    if (used) add_range(&chunks, pos, pos + table_size + first_used);
     for (size_t k = 1; k < ndecode; k++) {
         const size_t start = sbuf.get32u(pos + 4 * k);
         const size_t end = sbuf.get32u(pos + 4 * (k + 1));
@@ -258,10 +260,11 @@ size_t decode_fork(const sbuf_t &sbuf, size_t pos, table_runs &runs, uint8_t *sc
         }
         written += n;
         fork_used = end;
-        add_range(used, pos + start, pos + start + src_used);
+        if (used) add_range(&chunks, pos + start, pos + start + src_used);
     }
-    decoded->realloc(written);
+    if (written < capacity) decoded->realloc(written);
     found(decoded.release());
+    for (const auto &[start, end] : chunks) add_range(used, start, end);
     return fork_used;
 }
 }
@@ -303,6 +306,8 @@ void scan_decmpfs(scanner_params &sp)
         return;
 
     case scanner_params::PHASE_SCAN:
+        // When both are enabled, scan_lzfse runs this pass and uses its delivered ranges.
+        if (!sp.pp && sp.ss->is_scanner_enabled(scan_lzfse)) return;
         decmpfs_decode_page(*sp.sbuf, [&sp](sbuf_t *decoded) {
             sp.recurse(decoded);        // recurse frees the sbuf
         }, nullptr, sp.pp_po);

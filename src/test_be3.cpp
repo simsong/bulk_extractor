@@ -1558,22 +1558,29 @@ TEST_CASE("path-printer-interactive-and-http", "[path_printer]") {
 
     scanner_set ss(sc, feature_recorder_set::flags_disabled(), nullptr);
     ss.add_scanners(scanners_builtin);
+    ss.add_scanner([](scanner_params &sp) {
+        if (sp.phase == scanner_params::PHASE_INIT) sp.info->set_name("allocfail");
+        if (sp.phase == scanner_params::PHASE_SCAN) throw std::bad_alloc();
+    });
     ss.apply_scanner_commands();
 
     auto reader = image_process::open( sc.input_fname, false, 65536, 65536 );
     std::stringstream str;
     class path_printer pp(ss, reader.get(), str);
 
-    std::istringstream interactive("512-GZIP-0\n.\n");
+    std::istringstream interactive("0-ALLOCFAIL-0\n512-GZIP-0\n.\n");
     pp.process_interactive(interactive);
     REQUIRE(str.str() == "Path Interactive Mode: (enter '.' to abort)\n"
+                         "Insufficient memory to replay path\n"
                          "0000: 6865 6c6c 6f40 776f 726c 642e 636f 6d0a hello@world.com.\n");
     str.str("");
 
     // The 501 at the end is the answer to the end of the input.
-    std::istringstream http("GET 512-GZIP-0 HTTP/1.1\r\nRange: bytes=0-15\r\n\r\n");
+    std::istringstream http("GET /0-ALLOCFAIL-0 HTTP/1.1\r\n\r\n"
+                            "GET 512-GZIP-0 HTTP/1.1\r\nRange: bytes=0-15\r\n\r\n");
     pp.process_http(http);
-    REQUIRE(str.str() == "Content-Length: 16\r\n"
+    REQUIRE(str.str() == "HTTP/1.1 503 Insufficient memory\r\nContent-Length: 0\r\n\r\n"
+                         "Content-Length: 16\r\n"
                          "Content-Range: bytes 0-15\r\n"
                          "X-Range-Available: bytes 0-15\r\n"
                          "\r\n"
@@ -1689,6 +1696,36 @@ TEST_CASE("path-printer-decmpfs", "[path_printer]") {
         pp.process_path(path);
         REQUIRE(str.str() == printed);
     }
+
+    PrintOptions options;
+    options.print_mode = PrintOptions::MODE_RAW;
+    options.content_length = 23;
+    options.decoded_bytes_remaining = 19999;
+    REQUIRE_THROWS_AS(pp.display_path("483328-DECMPFS-9000", options), PrintOptions::limit_exceeded);
+    ++options.decoded_bytes_remaining; // exact size of the single-chunk t08_slack.txt
+    str.str("");
+    pp.display_path("483328-DECMPFS-9000", options);
+    REQUIRE(str.str() == "23\r\ntype8.slack@example.com");
+}
+
+TEST_CASE("path-printer-retries-zip-entry", "[path_printer]") {
+    scanner_config sc;
+    sc.input_fname = test_dir() / "testfilex.docx";
+    scanner_set ss(sc, feature_recorder_set::flags_disabled(), nullptr);
+    ss.add_scanners(scanners_builtin);
+    ss.apply_scanner_commands();
+    auto reader = image_process::open(sc.input_fname, false, 65536, 65536);
+    std::stringstream output;
+    path_printer printer(ss, reader.get(), output);
+    std::istringstream requests("GET /0-ZIP-999999 HTTP/1.1\r\n\r\n"
+                                "GET /0-ZIP-0 HTTP/1.1\r\nRange: bytes=0-4\r\n\r\n"
+                                "GET /0-ZIP-0 HTTP/1.1\r\nRange: bytes=0-4\r\n\r\n");
+    printer.process_http(requests);
+    const auto response = output.str();
+    REQUIRE(response.find("404 Path unavailable") != std::string::npos);
+    const auto first = response.find("<?xml");
+    REQUIRE(first != std::string::npos);
+    REQUIRE(response.find("<?xml", first + 5) != std::string::npos);
 }
 
 TEST_CASE("replay-long-stored-lzfse", "[path_printer]") {

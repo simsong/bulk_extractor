@@ -16,7 +16,7 @@
 #include <vector>
 
 #include "be20_api/scanner_params.h"
-#include "be20_api/scanner_set.h"
+#include "bulk_extractor_scanners.h"
 #include "lzfse_decoder.h"
 #include "be20_api/path_printer.h"
 #include "scan_decmpfs.h"
@@ -24,7 +24,6 @@
 namespace {
 uint32_t lzfse_max_uncompr_size = 256 * 1024 * 1024; // don't decode more of a stream than this
 uint64_t lzfse_max_uncompr_total = 1024 * 1024 * 1024; // once this much was decoded in a buffer, stop
-bool decmpfs_enabled = false;                          // set in PHASE_INIT2
 
 /* Once the streams in a buffer that do not decode have read this many times
  * the buffer's size, the scan goes on from where each next one stopped (see
@@ -40,21 +39,6 @@ const size_t SCRATCH_SIZE = 64 * 1024;  // see decode_stream
 bool is_stream_start(const uint8_t *p)
 {
     return p[0] == 'b' && p[1] == 'v' && p[2] == 'x' && (p[3] == '2' || p[3] == '1' || p[3] == 'n' || p[3] == '-');
-}
-
-/* The ranges of sbuf that scan_decmpfs decodes, in order. The streams of a
- * macOS compressed file of type 11 or 12 are decoded there as part of the
- * file. A stream found elsewhere in a compressed file is decoded there too
- * when scan_lzfse scans the decoded file, if it is not an accident of the
- * file's compression. Decoding the files again here stops where scan_decmpfs
- * does, at decmpfs_max_uncompr_total, and does not count toward
- * lzfse_max_uncompr_total.
- */
-std::vector<std::pair<size_t, size_t>> decmpfs_ranges(const sbuf_t &sbuf)
-{
-    std::vector<std::pair<size_t, size_t>> ranges;
-    decmpfs_decode_page(sbuf, [](sbuf_t *decoded) { delete decoded; }, &ranges);
-    return ranges;
 }
 
 /* A stream whose first block is stored and does not end in the buffer cannot
@@ -154,6 +138,66 @@ size_t failed_stream(const sbuf_t &sbuf, size_t pos, size_t stop, std::vector<bo
     }
     return read_end;
 }
+
+void scan_streams(scanner_params &sp, const std::vector<std::pair<size_t, size_t>> &skip)
+{
+    const sbuf_t &sbuf = *sp.sbuf;
+    if (sbuf.bufsize < 4) {
+        return;
+    }
+    const uint8_t *buf = sbuf.get_buf();
+    const size_t end = std::min(sp.pp ? size_t{1} : sbuf.pagesize, sbuf.bufsize - 3); // a stream must start in the page
+
+    size_t k = 0;                   // skip[k] is the first range that ends after i
+
+    /* A buffer can hold many streams that do not decode, each of which reads
+     * on through much of the buffer, such as a chain of stored blocks with no
+     * end marker. So that such a buffer does not take time that grows with
+     * the square of its size, a useless stored first block is not decoded,
+     * the later blocks of a stream that did not decode are not decoded on
+     * their own, and once the streams that did not decode have read
+     * FAILED_READ_BUDGET times the buffer's size, the scan goes on from where
+     * each next one stopped. Only the last can change a result: it can miss
+     * a stream that lies inside one that did not decode.
+     */
+    std::vector<bool> tried;        // block starts of streams that did not decode (sized at the first)
+    uint64_t failed_read = 0;       // bytes read by those streams
+    uint64_t total = 0;             // bytes decoded, also from those streams
+    std::unique_ptr<uint8_t[]> scratch(new uint8_t[SCRATCH_SIZE]);
+    for (size_t i = 0; i < end && total < lzfse_max_uncompr_total; i++) {
+        const auto *b = static_cast<const uint8_t *>(memchr(buf + i, 'b', end - i));
+        if (b == nullptr) {
+            break;
+        }
+        i = static_cast<size_t>(b - buf);
+        if (!is_stream_start(b)) {
+            continue;
+        }
+        while (k < skip.size() && skip[k].second <= i) {
+            k++;
+        }
+        if (k < skip.size() && skip[k].first <= i) {
+            i = skip[k].second - 1; // continue after the range
+            continue;
+        }
+        if ((!tried.empty() && tried[i]) || first_block_is_useless(sbuf, i)) {
+            continue;
+        }
+        size_t used = 0;
+        if (decode_stream(sp, i, scratch.get(), &used, &total)) {
+            i += used - 1;          // continue after the stream
+            continue;
+        }
+        if (tried.empty()) {
+            tried.resize(sbuf.bufsize);
+        }
+        const size_t read_end = failed_stream(sbuf, i, i + used, tried);
+        failed_read += read_end - i;
+        if (failed_read > FAILED_READ_BUDGET * sbuf.bufsize && read_end > i + 1) {
+            i = read_end - 1;       // continue from where it stopped
+        }
+    }
+}
 }
 
 extern "C"
@@ -174,91 +218,22 @@ void scan_lzfse(scanner_params &sp)
         return;
 
     case scanner_params::PHASE_SCAN: {
-        const sbuf_t &sbuf = *sp.sbuf;
-        if (sbuf.bufsize < 4) {
-            return;
-        }
-        const uint8_t *buf = sbuf.get_buf();
-        const size_t end = std::min(sp.pp ? size_t{1} : sbuf.pagesize, sbuf.bufsize - 3); // a stream must start in the page
-
-        /* When scan_decmpfs is enabled, the streams in the ranges that it decodes
-         * are left alone here, so that they are not reported twice. That holds
-         * within a page: the chunks of a type-12 fork that runs on into the next
-         * page are decoded again in that page, where the fork's table is out of
-         * view, and so is the inline data of a type-11 attribute whose header
-         * is in the last 16 bytes of a page. The ranges are only worked out once
-         * a stream is found.
-         */
-        std::vector<std::pair<size_t, size_t>> skip;
-        bool skip_known = sp.pp || !decmpfs_enabled;
-        size_t k = 0;                   // skip[k] is the first range that ends after i
-
-        /* A buffer can hold many streams that do not decode, each of which reads
-         * on through much of the buffer, such as a chain of stored blocks with no
-         * end marker. So that such a buffer does not take time that grows with
-         * the square of its size, a useless stored first block is not decoded,
-         * the later blocks of a stream that did not decode are not decoded on
-         * their own, and once the streams that did not decode have read
-         * FAILED_READ_BUDGET times the buffer's size, the scan goes on from where
-         * each next one stopped. Only the last can change a result: it can miss
-         * a stream that lies inside one that did not decode.
-         */
-        std::vector<bool> tried;        // block starts of streams that did not decode (sized at the first)
-        uint64_t failed_read = 0;       // bytes read by those streams
-        uint64_t total = 0;             // bytes decoded, also from those streams
-        std::unique_ptr<uint8_t[]> scratch(new uint8_t[SCRATCH_SIZE]);
-        for (size_t i = 0; i < end && total < lzfse_max_uncompr_total; i++) {
-            const auto *b = static_cast<const uint8_t *>(memchr(buf + i, 'b', end - i));
-            if (b == nullptr) {
-                break;
-            }
-            i = static_cast<size_t>(b - buf);
-            if (!is_stream_start(b)) {
-                continue;
-            }
-            if (!skip_known) {
-                skip = decmpfs_ranges(sbuf);
-                skip_known = true;
-            }
-            while (k < skip.size() && skip[k].second <= i) {
-                k++;
-            }
-            if (k < skip.size() && skip[k].first <= i) {
-                i = skip[k].second - 1; // continue after the range
-                continue;
-            }
-            if ((!tried.empty() && tried[i]) || first_block_is_useless(sbuf, i)) {
-                continue;
-            }
-            size_t used = 0;
-            if (decode_stream(sp, i, scratch.get(), &used, &total)) {
-                i += used - 1;          // continue after the stream
-                continue;
-            }
-            if (tried.empty()) {
-                tried.resize(sbuf.bufsize);
-            }
-            const size_t read_end = failed_stream(sbuf, i, i + used, tried);
-            failed_read += read_end - i;
-            if (failed_read > FAILED_READ_BUDGET * sbuf.bufsize && read_end > i + 1) {
-                i = read_end - 1;       // continue from where it stopped
+        std::vector<std::pair<size_t, size_t>> delivered;
+        if (!sp.pp && sp.ss->is_scanner_enabled(scan_decmpfs)) {
+            // One pass delivers DECMPFS children before their input ranges are skipped here.
+            try {
+                decmpfs_decode_page(*sp.sbuf, [&sp](sbuf_t *child) { sp.recurse(child); }, &delivered);
+            } catch (const std::exception &) {
+                // Try standalone streams outside confirmed ranges before propagating the failure.
+                scan_streams(sp, delivered);
+                throw;
             }
         }
+        scan_streams(sp, delivered);
         return;
     }
 
     case scanner_params::PHASE_INIT2:
-        /* is_scanner_enabled() takes no lock. scanner_set::apply_scanner_commands() holds
-         * Mscanner_info_db while it runs this phase, so get_enabled_scanners(), which takes
-         * that lock, would deadlock here.
-         */
-        try {
-            decmpfs_enabled = sp.ss->is_scanner_enabled("decmpfs");
-        } catch (const scanner_set::NoSuchScanner &) {
-            decmpfs_enabled = false;    // scan_decmpfs is not loaded
-        }
-        return;
-
     case scanner_params::PHASE_SHUTDOWN:
     case scanner_params::PHASE_CLEANUP:
         return;

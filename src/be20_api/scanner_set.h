@@ -270,6 +270,7 @@ public:
                        const char enable_opt, const char disable_opt);
     void apply_scanner_commands(); // applies all of the enable/disable commands and create the feature recorders
     bool is_scanner_enabled(const std::string& name);      // report if it is enabled or not
+    bool is_scanner_enabled(scanner_t *scanner) const { return enabled_scanners.count(scanner) != 0; }
     std::vector<std::string> get_enabled_scanners() const; // put names of the enabled scanners into the vector
     bool is_find_scanner_enabled();                        // return true if a find scanner is enabled
     void dump_enabled_scanner_config() const;  // dump the enabled scanners to dfxml writer

@@ -931,6 +931,35 @@ TEST_CASE("decmpfs_decode_page", "[scanners]") {
     }
 }
 
+TEST_CASE("lzfse-falls-back-after-decmpfs-handoff-failure", "[scanners]") {
+    struct failing_handoff : scanner_params {
+        using scanner_params::scanner_params;
+        mutable std::vector<std::string> received;
+        void recurse(const sbuf_t *child) const override {
+            std::unique_ptr<const sbuf_t> owned(child);
+            const auto path = child->pos0.str();
+            if (path == "495616-DECMPFS-0") throw std::bad_alloc();
+            received.push_back(path);
+        }
+    };
+    scanner_config sc;
+    scanner_set ss(sc, feature_recorder_set::flags_disabled(), nullptr);
+    ss.add_scanner(scan_decmpfs);
+    ss.add_scanner(scan_lzfse);
+    ss.apply_scanner_commands();
+    std::unique_ptr<sbuf_t> image(map_file("decmpfs_apfs.raw"));
+    sbuf_t page(pos0_t(), image->get_buf(), image->bufsize);
+    failing_handoff sp(sc, &ss, nullptr, scanner_params::PHASE_SCAN, &page);
+    REQUIRE_THROWS_AS(scan_lzfse(sp), std::bad_alloc);
+    const auto received = [&sp](const char *path) {
+        return std::find(sp.received.begin(), sp.received.end(), path) != sp.received.end();
+    };
+    REQUIRE(received("487424-DECMPFS-0"));         // earlier successful delivery
+    REQUIRE_FALSE(received("487440-LZFSE-0"));     // its embedded stream was skipped
+    REQUIRE(received("495632-LZFSE-0"));           // first chunk of the undelivered fork
+    REQUIRE(received("573440-LZFSE-0"));           // later standalone stream
+}
+
 TEST_CASE("scan_decmpfs", "[scanners]") {
     const std::vector<std::pair<std::string, std::vector<std::string>>> images {
         {"decmpfs_apfs.raw",
