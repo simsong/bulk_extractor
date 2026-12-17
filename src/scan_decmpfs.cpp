@@ -32,7 +32,7 @@
 #include "scan_decmpfs.h"
 
 namespace {
-uint32_t decmpfs_max_uncompr_size = 256 * 1024 * 1024; // don't decode more of a file than this
+uint32_t decmpfs_max_uncompr_size = 256 * 1024 * 1024; // don't decode more of a file than this, in whole chunks
 uint64_t decmpfs_max_uncompr_total = 1024 * 1024 * 1024; // once this much was decoded in a buffer, stop
 
 const size_t HEADER_SIZE = 16;
@@ -165,9 +165,10 @@ private:
 };
 
 /* A resource fork whose chunk table starts at pos: decode it and pass it to found.
- * Chunks are decoded in order until one fails or is cut off by the end of the
- * buffer, as long as the first one decodes. The first chunk is decoded into
- * scratch (CHUNK_SIZE bytes) before room is made for the whole file.
+ * Chunks are decoded in order until one fails, is cut off by the end of the
+ * buffer or reaches decmpfs_max_uncompr_size, as long as the first one decodes.
+ * The first chunk is decoded into scratch (CHUNK_SIZE bytes) before room is
+ * made for the whole file.
  * Returns the number of bytes from pos to the end of the last chunk decoded, or 0.
  */
 size_t decode_fork(const sbuf_t &sbuf, size_t pos, table_runs &runs, uint8_t *scratch, const found_t &found,
@@ -236,7 +237,7 @@ size_t decode_fork(const sbuf_t &sbuf, size_t pos, table_runs &runs, uint8_t *sc
         fork_used = end;
         add_range(used, pos + start, pos + start + src_used);
     }
-    found(decoded.release()->realloc(std::min<size_t>(written, decmpfs_max_uncompr_size)));
+    found(decoded.release()->realloc(written));
     return fork_used;
 }
 }

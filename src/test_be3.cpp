@@ -1153,20 +1153,25 @@ TEST_CASE("e2e-decmpfs", "[end-to-end]") {
 }
 
 TEST_CASE("e2e-decmpfs-max-uncompr-size", "[end-to-end]") {
-    /* A fork is decoded up to the limit. t08_lzvn.txt and t12_lzfse.txt are 150000 bytes. */
-    auto email = decmpfs_e2e_email({}, 131072);
-    REQUIRE(requireFeature(email, "393216-DECMPFS-65524\tchunk.boundary@example.com"));
-    REQUIRE(requireFeature(email, "495616-DECMPFS-80000\ttype12.chunk1@example.com"));
-    REQUIRE(count_lines(email, "-DECMPFS-140000\t") == 0);
-    /* scan_lzfse decodes the LZFSE chunks past the limit on their own */
-    REQUIRE(requireFeature(email, "499949-LZFSE-8928\ttype12.chunk2@example.com"));
+    /* A fork is decoded up to the limit, and the chunk that reaches it whole. t08_lzvn.txt and t12_lzfse.txt
+     * are 150000 bytes, and these limits are reached in their second chunks of 65536. */
+    for (const uint32_t limit : {131072, 70000}) {
+        const auto email = decmpfs_e2e_email({}, limit);
+        REQUIRE(requireFeature(email, "393216-DECMPFS-65524\tchunk.boundary@example.com"));
+        REQUIRE(requireFeature(email, "495616-DECMPFS-80000\ttype12.chunk1@example.com"));
+        REQUIRE(count_lines(email, "-DECMPFS-140000\t") == 0);
+        /* scan_lzfse decodes the LZFSE chunks past the limit on their own */
+        REQUIRE(requireFeature(email, "499949-LZFSE-8928\ttype12.chunk2@example.com"));
+        REQUIRE(count_lines(email, "type12.chunk") == 3);
+    }
 
     /* Inline data must decode to the size in the attribute, so a file over the limit is skipped:
-     * t07_lzvn.txt is 3000 bytes and t07_stored.txt 600. t12_lzfse.txt's first address is at 10000. */
-    email = decmpfs_e2e_email({}, 2999);
+     * t07_lzvn.txt is 3000 bytes and t07_stored.txt 600. t12_lzfse.txt's first chunk is decoded. */
+    auto email = decmpfs_e2e_email({}, 2999);
     REQUIRE(count_lines(email, "380928-DECMPFS-") == 0);
     REQUIRE(requireFeature(email, "389120-DECMPFS-200\ttype7.stored@example.com"));
-    REQUIRE(count_lines(email, "495616-DECMPFS-") == 0);
+    REQUIRE(requireFeature(email, "495616-DECMPFS-10000\ttype12.chunk0@example.com"));
+    REQUIRE(count_lines(email, "type12.chunk") == 3);
 
     email = decmpfs_e2e_email({});      // and back to the default, for the tests after
     REQUIRE(count_lines(email, "-DECMPFS-140000\t") == 2);
