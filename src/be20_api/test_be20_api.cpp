@@ -1147,6 +1147,17 @@ TEST_CASE("hello_sbuf", "[sbuf]") {
     REQUIRE(sb7.asString() == "");
 }
 
+/* Find a match that starts one byte after a failed candidate. */
+TEST_CASE("sbuf_find_after_failed_candidate", "[sbuf]") {
+    REQUIRE(sbuf_t("aab").find("ab") == 1);
+    REQUIRE(sbuf_t("aabxab").find("ab") == 1);
+    REQUIRE(sbuf_t("BBEGIN:VCARD\r").find("BEGIN:VCARD\r") == 1);
+    const uint8_t xpress[] = {0x81, 0x81, 'x', 'p', 'r', 'e', 's', 's'};
+    const uint8_t data[] = {0x81, 0x81, 0x81, 'x', 'p', 'r', 'e', 's', 's'};
+    REQUIRE(sbuf_t(pos0_t(), data, sizeof(data)).findbin(xpress, sizeof(xpress)) == 1);
+    REQUIRE(sbuf_t("abab").find("ab", 1) == 2);
+}
+
 /* Make sure we can allocate writable space in a sbuf. */
 TEST_CASE("sbuf_malloc", "[sbuf]") {
     const size_t BUFSIZE=256;

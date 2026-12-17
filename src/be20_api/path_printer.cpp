@@ -294,7 +294,7 @@ void path_printer::process_http(std::istream &is)
         po.http_mode  = true;
         po.print_mode = PrintOptions::MODE_HTTP;	// options for this query
 
-        if (!getline(is, line)) return;
+        getline(is, line);
         truncate_at(line,'\r');         // truncate at \r if we end with \r\n
         if (line.substr(0,4)!="GET "){
             out << "HTTP/1.1 501 Method not implemented" << PrintOptions::HTTP_EOL << PrintOptions::HTTP_EOL;
