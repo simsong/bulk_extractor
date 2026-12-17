@@ -2,6 +2,7 @@
 #include <string>
 #include <iostream>
 #include <iomanip>
+#include <memory>
 #include <cassert>
 
 
@@ -160,7 +161,8 @@ inline void scan_zip_component(scanner_params &sp, feature_recorder &zip_recorde
             return;
         }
 
-        auto *decomp = sbuf_decompress::sbuf_new_decompress(sbuf_src, uncompr_size, "ZIP", sbuf_decompress::mode_t::ZIP, header_size);
+        std::unique_ptr<sbuf_t> decomp(sbuf_decompress::sbuf_new_decompress(
+            sbuf_src, uncompr_size, "ZIP", sbuf_decompress::mode_t::ZIP, header_size));
         if (decomp!=nullptr) {
             xmlstream << "<disposition bytes='" << decomp->bufsize << "'>decompressed</disposition></zipinfo>";
             zip_recorder.write(pos0+pos,name,xmlstream.str());
@@ -168,7 +170,7 @@ inline void scan_zip_component(scanner_params &sp, feature_recorder &zip_recorde
             zip_recorder.carve(*decomp, zip_carve_filename(name), mtime);
 
             // recurse. Remember that recurse will free the sbuf
-            sp.recurse( decomp );
+            sp.recurse(decomp.release());
         } else {
             xmlstream << "<disposition>decompress-failed</disposition></zipinfo>";
             zip_recorder.write(pos0+pos,name,xmlstream.str());

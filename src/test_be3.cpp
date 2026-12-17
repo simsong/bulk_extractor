@@ -1710,6 +1710,7 @@ TEST_CASE("path-printer-decmpfs", "[path_printer]") {
 
 TEST_CASE("path-printer-retries-zip-entry", "[path_printer]") {
     scanner_config sc;
+    sc.outdir = NamedTemporaryDirectory();
     sc.input_fname = test_dir() / "testfilex.docx";
     scanner_set ss(sc, feature_recorder_set::flags_disabled(), nullptr);
     ss.add_scanners(scanners_builtin);
@@ -1720,7 +1721,10 @@ TEST_CASE("path-printer-retries-zip-entry", "[path_printer]") {
     std::istringstream requests("GET /0-ZIP-999999 HTTP/1.1\r\n\r\n"
                                 "GET /0-ZIP-0 HTTP/1.1\r\nRange: bytes=0-4\r\n\r\n"
                                 "GET /0-ZIP-0 HTTP/1.1\r\nRange: bytes=0-4\r\n\r\n");
+    const auto initial_buffers = sbuf_t::sbuf_count.load();
     printer.process_http(requests);
+    REQUIRE(sbuf_t::sbuf_count.load() == initial_buffers);
+    REQUIRE_FALSE(std::filesystem::exists(sc.outdir / "zip_carved"));
     const auto response = output.str();
     REQUIRE(response.find("404 Path unavailable") != std::string::npos);
     const auto first = response.find("<?xml");

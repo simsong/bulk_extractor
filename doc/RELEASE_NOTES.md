@@ -38,7 +38,8 @@ linked from the [historical source map](#historical-source-map).
   steps with `-M` and allows up to 1 GiB of retained decoded buffers per
   request. Stdin HTTP and interactive sessions report allocation failures
   and accept subsequent requests. Repeated ZIP paths in a session can
-  retrieve the same entry.
+  retrieve the same entry. Replay reads the requested bytes without
+  writing carved files.
 - The LZFSE decoder rejects references to literals or decoding-table entries
   that the block did not supply. It still supports blocks that reuse tables
   from earlier in the stream. Some damaged streams now yield fewer features.
