@@ -41,7 +41,10 @@ linked from the [historical source map](#historical-source-map).
   requested offset produces an error. Replay limits the number of decoder
   steps with `-M` and defaults to 1 GiB of retained decoded buffers per
   request. Set `--replay-bytes` at startup to retrieve paths whose decoded
-  ancestors exceed that default. Stdin HTTP and interactive sessions report allocation failures
+  ancestors exceed that default. For a multi-chunk DECMPFS fork, allow
+  64 KiB per selected chunk in addition to any retained ancestors. The
+  decoder releases unused capacity before the next step.
+  Stdin HTTP and interactive sessions report allocation failures
   and accept subsequent requests. Repeated ZIP paths in a session can
   retrieve the same entry. Replay reads the requested bytes without
   writing carved files.
