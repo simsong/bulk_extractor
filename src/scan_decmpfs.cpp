@@ -65,12 +65,27 @@ void add_range(ranges_t *used, size_t start, size_t end)
     }
 }
 
+/* Call lzfse_decoder_lzvn() or lzfse_decoder_lzfse(), and return its status. Adds
+ * what was decoded to *total, also if it does not decode: the bytes written, or
+ * the bytes read or the symbols (literals and matches) if there are more.
+ */
+int decode(bool lzvn, const uint8_t *src, size_t src_size, uint8_t *dst, size_t dst_size, size_t *src_used,
+           size_t *dst_used, uint64_t *total)
+{
+    uint64_t symbols = 0;               // LZFSE only
+    const int status = lzvn ? lzfse_decoder_lzvn(src, src_size, dst, dst_size, src_used, dst_used)
+                            : lzfse_decoder_lzfse(src, src_size, dst, dst_size, src_used, dst_used, &symbols);
+    if (status == LZFSE_DECODER_NOMEM) {
+        throw std::bad_alloc();
+    }
+    *total += std::max<uint64_t>({*src_used, *dst_used, symbols});
+    return status;
+}
+
 /* Decode one inline value or chunk from src (src_size bytes) into dst (dst_size bytes).
  * If exact is true, it must decode to exactly dst_size bytes.
  * Returns the number of bytes written, or 0 if it does not decode. Sets *src_used
- * to the number of input bytes it used. Adds what was decoded to *total, also if
- * it does not decode: the bytes written, or the bytes read or the symbols
- * (literals and matches) if there are more.
+ * to the number of input bytes it used. Adds what was decoded to *total, as decode() does.
  */
 size_t decode_unit(bool lzvn, const uint8_t *src, size_t src_size, uint8_t *dst, size_t dst_size, bool exact,
                    size_t *src_used, uint64_t *total)
@@ -91,13 +106,7 @@ size_t decode_unit(bool lzvn, const uint8_t *src, size_t src_size, uint8_t *dst,
         return n;
     }
     size_t dst_used = 0;
-    uint64_t symbols = 0;               // LZFSE only
-    const int status = lzvn ? lzfse_decoder_lzvn(src, src_size, dst, dst_size, src_used, &dst_used)
-                            : lzfse_decoder_lzfse(src, src_size, dst, dst_size, src_used, &dst_used, &symbols);
-    if (status == LZFSE_DECODER_NOMEM) {
-        throw std::bad_alloc();
-    }
-    *total += std::max<uint64_t>({*src_used, dst_used, symbols});
+    const int status = decode(lzvn, src, src_size, dst, dst_size, src_used, &dst_used, total);
     if (status != LZFSE_DECODER_OK || dst_used == 0 || (exact && dst_used != dst_size)) {
         return 0;
     }
@@ -105,9 +114,14 @@ size_t decode_unit(bool lzvn, const uint8_t *src, size_t src_size, uint8_t *dst,
 }
 
 /* A decmpfs attribute with inline data at pos: decode it and pass it to found.
+ * If it is larger than scratch (CHUNK_SIZE bytes), it must fill scratch, or have
+ * more symbols than that much output needs, before room is made for it: a page
+ * can hold a million headers that each ask for decmpfs_max_uncompr_size bytes,
+ * with data that does not decode.
  * Returns the number of bytes used, or 0.
  */
-size_t decode_attribute(const sbuf_t &sbuf, size_t pos, const found_t &found, ranges_t *used, uint64_t *total)
+size_t decode_attribute(const sbuf_t &sbuf, size_t pos, uint8_t *scratch, const found_t &found, ranges_t *used,
+                        uint64_t *total)
 {
     if (pos + HEADER_SIZE >= sbuf.bufsize || sbuf.memcmp(reinterpret_cast<const uint8_t *>("fpmc"), pos, 4) != 0) {
         return 0;
@@ -120,10 +134,16 @@ size_t decode_attribute(const sbuf_t &sbuf, size_t pos, const found_t &found, ra
     }
     const size_t data_size = std::min(sbuf.bufsize - (pos + HEADER_SIZE), MAX_XATTR_SIZE - HEADER_SIZE);
     const uint8_t *data = sbuf.get_buf() + pos + HEADER_SIZE;
-    std::unique_ptr<sbuf_t> decoded(sbuf_t::sbuf_malloc(sbuf.pos0 + pos + "DECMPFS", size, size));
+    const bool lzvn = type == TYPE_LZVN_ATTR;
     size_t src_used = 0;
-    if (decode_unit(type == TYPE_LZVN_ATTR, data, data_size, static_cast<uint8_t *>(decoded->malloc_buf()), size,
-                    true, &src_used, total) == 0) {
+    size_t dst_used = 0;
+    if (size > CHUNK_SIZE && decode(lzvn, data, data_size, scratch, CHUNK_SIZE, &src_used, &dst_used, total) !=
+                                 LZFSE_DECODER_DST_FULL) {
+        return 0;
+    }
+    std::unique_ptr<sbuf_t> decoded(sbuf_t::sbuf_malloc(sbuf.pos0 + pos + "DECMPFS", size, size));
+    if (decode_unit(lzvn, data, data_size, static_cast<uint8_t *>(decoded->malloc_buf()), size, true, &src_used,
+                    total) == 0) {
         return 0;
     }
     add_range(used, pos, pos + HEADER_SIZE + src_used);
@@ -255,7 +275,7 @@ void decmpfs_decode_page(const sbuf_t &sbuf, const found_t &found, ranges_t *use
     for (size_t pos = 0; pos < end && total < decmpfs_max_uncompr_total;) {
         size_t n = decode_fork(sbuf, pos, runs, scratch.get(), found, used, &total);
         if (n == 0 && buf[pos] == 'f') {
-            n = decode_attribute(sbuf, pos, found, used, &total);
+            n = decode_attribute(sbuf, pos, scratch.get(), found, used, &total);
         }
         pos += std::max<size_t>(n, 1);
     }

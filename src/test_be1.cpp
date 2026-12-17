@@ -1034,6 +1034,37 @@ static long count_lzfse(const std::vector<std::string> &email_txt)
                          [](const std::string &line) { return has(line, "-LZFSE-"); });
 }
 
+TEST_CASE("scan_lzfse_stream_size", "[scanners]") {
+    /* A stream is first decoded into 64 KiB, and again into more if that is not enough. Each of these is one
+     * stored block with an address at its end, and raw_stream.lzfse right after it. */
+    const std::string address = " end.of.stream@example.com ";
+    for (const size_t size : {1000, 65535, 65536, 65537, 200000}) {
+        std::vector<uint8_t> bytes;
+        append_stored_header(bytes, size);
+        bytes.insert(bytes.end(), size - address.size(), '.');
+        bytes.insert(bytes.end(), address.begin(), address.end());
+        bytes.insert(bytes.end(), {'b', 'v', 'x', '$'});
+        const std::string next = std::to_string(bytes.size());
+        const auto stream = raw_stream();
+        bytes.insert(bytes.end(), stream.begin(), stream.end());
+        auto email_txt = scan_lzfse_email(bytes);
+        REQUIRE(requireFeature(email_txt, "0-LZFSE-" + std::to_string(size - address.size() + 1) +
+                                              "\tend.of.stream@example.com"));
+        REQUIRE(requireFeature(email_txt, next + "-LZFSE-2500\traw.stream@example.com"));
+        REQUIRE(count_lzfse(email_txt) == 2);
+    }
+
+    /* The bytes of a stream that decodes are not searched for more streams. This stored block ends with
+     * raw_stream.lzfse without its end marker, and that stream would decode with the one after the block. */
+    std::vector<uint8_t> bytes;
+    const auto stream = raw_stream();
+    append_stored_header(bytes, 70000 + 383);
+    bytes.insert(bytes.end(), 70000, '.');
+    bytes.insert(bytes.end(), stream.begin(), stream.begin() + 383);
+    bytes.insert(bytes.end(), {'b', 'v', 'x', '$'});
+    REQUIRE(count_lzfse(scan_lzfse_email(bytes)) == 0);
+}
+
 TEST_CASE("scan_lzfse_useless_stored_block", "[scanners]") {
     /* "bvx-" with a size that runs past the end of the buffer cannot decode, so it is not tried. Each of
      * these 1000 would otherwise read to the end of the buffer, and the stream after them would be
@@ -1365,6 +1396,47 @@ TEST_CASE("decmpfs_damaged_attributes", "[scanners]") {
         big.insert(big.end(), size, 'x');
         put_le(big, 8, size, 8);
         REQUIRE(decmpfs_decode(big, STORED).size() == nfiles);
+    }
+
+    /* Inline data larger than 64 KiB, and of exactly that size: a space, matches that repeat it, 3 bytes and
+     * then 271 at a time, and the rest as text. As LZVN, and as an LZFSE stream of one LZVN block. */
+    const auto inline_data = [](uint32_t type, size_t size, uint64_t size_in_header) {
+        const std::string address = "large.inline@example.c";
+        const size_t matches = (size - 4 - address.size()) / 271;
+        const std::string text = std::string(size - 4 - address.size() - matches * 271, '.') + address;
+        std::vector<uint8_t> data {0x40, 0x01, ' '};
+        for (size_t k = 0; k < matches; k++) {
+            data.insert(data.end(), {0xF0, 0xFF});
+        }
+        data.insert(data.end(), {0xE0, static_cast<uint8_t>(text.size() - 16)});
+        data.insert(data.end(), text.begin(), text.end());
+        data.insert(data.end(), {0x06, 0, 0, 0, 0, 0, 0, 0});
+        std::vector<uint8_t> bytes {'f', 'p', 'm', 'c'};
+        bytes.resize(16);
+        put_le(bytes, 4, type, 4);
+        put_le(bytes, 8, size_in_header, 8);
+        if (type == 11) {
+            bytes.insert(bytes.end(), {'b', 'v', 'x', 'n', 0, 0, 0, 0, 0, 0, 0, 0});
+            put_le(bytes, 20, size, 4);
+            put_le(bytes, 24, data.size(), 4);
+            data.insert(data.end(), {'b', 'v', 'x', '$'});
+        }
+        bytes.insert(bytes.end(), data.begin(), data.end());
+        return std::make_pair(bytes, std::string(4 + matches * 271, ' ') + text);
+    };
+    for (const uint32_t type : {7u, 11u}) {
+        for (const size_t size : {65536, 65537, 100000}) {
+            const auto [bytes, data] = inline_data(type, size, size);
+            decmpfs_ranges_t used;
+            const auto large_files = decmpfs_decode(bytes, 0, &used);
+            REQUIRE(large_files.size() == 1);
+            REQUIRE(large_files[0].data == data);
+            REQUIRE(used == decmpfs_ranges_t{{0, bytes.size()}});
+            /* The data must decode to the size in the header here too */
+            for (const uint64_t bad_size : {size - 1, size + 1, size_t(200000)}) {
+                REQUIRE(decmpfs_decode(inline_data(type, size, bad_size).first, 0).empty());
+            }
+        }
     }
 
     /* t11_lzfse.txt: a header and LZFSE data. Of the types that would decode it, only 11 does:

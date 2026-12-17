@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <memory>
 #include <new>
 #include <utility>
 #include <vector>
@@ -29,6 +30,8 @@ bool decmpfs_enabled = false;                          // set in PHASE_INIT2
  * PHASE_SCAN).
  */
 const uint64_t FAILED_READ_BUDGET = 4;
+
+const size_t SCRATCH_SIZE = 64 * 1024;  // see decode_stream
 
 /* A stream starts with a block: bvx2 or bvx1 (LZFSE), bvxn (LZVN) or bvx- (stored).
  * A stream that is only bvx$ (end of stream) is empty.
@@ -70,21 +73,32 @@ bool first_block_is_useless(const sbuf_t &sbuf, size_t pos)
  * sets *src_used to the number of input bytes the decoder used. Adds what it
  * decoded to *total, also if the stream does not decode: the bytes written, or
  * the bytes read or the symbols (literals and matches) if there are more.
+ * It is first decoded into scratch (SCRATCH_SIZE bytes), and only a stream that
+ * fills that, or has more symbols than that much output needs, is decoded again,
+ * into a buffer of lzfse_max_uncompr_size bytes: a page can hold millions of
+ * things that look like a stream and fail at once.
  */
-bool decode_stream(const scanner_params &sp, size_t pos, size_t *src_used, uint64_t *total)
+bool decode_stream(const scanner_params &sp, size_t pos, uint8_t *scratch, size_t *src_used, uint64_t *total)
 {
     const sbuf_t &sbuf = *sp.sbuf;
-    auto *decoded = sbuf_t::sbuf_malloc(sbuf.pos0 + pos + "LZFSE", lzfse_max_uncompr_size, lzfse_max_uncompr_size);
     size_t dst_used = 0;
-    uint64_t symbols = 0;
-    const int status = lzfse_decoder_lzfse(sbuf.get_buf() + pos, sbuf.bufsize - pos,
-                                           static_cast<uint8_t *>(decoded->malloc_buf()), decoded->bufsize,
-                                           src_used, &dst_used, &symbols);
-    if (status == LZFSE_DECODER_NOMEM) {
-        delete decoded;
-        throw std::bad_alloc();
+    const auto decode = [&](uint8_t *dst, size_t dst_size) {
+        uint64_t symbols = 0;
+        const int status = lzfse_decoder_lzfse(sbuf.get_buf() + pos, sbuf.bufsize - pos, dst, dst_size, src_used,
+                                               &dst_used, &symbols);
+        if (status == LZFSE_DECODER_NOMEM) {
+            throw std::bad_alloc();
+        }
+        *total += std::max<uint64_t>({*src_used, dst_used, symbols});
+        return status;
+    };
+    std::unique_ptr<sbuf_t> decoded;
+    const size_t scratch_size = std::min<size_t>(SCRATCH_SIZE, lzfse_max_uncompr_size);
+    int status = decode(scratch, scratch_size);
+    if (status == LZFSE_DECODER_DST_FULL && scratch_size < lzfse_max_uncompr_size) {
+        decoded.reset(sbuf_t::sbuf_malloc(sbuf.pos0 + pos + "LZFSE", lzfse_max_uncompr_size, lzfse_max_uncompr_size));
+        status = decode(static_cast<uint8_t *>(decoded->malloc_buf()), lzfse_max_uncompr_size);
     }
-    *total += std::max<uint64_t>({*src_used, dst_used, symbols});
     /* A stream that decodes to more than lzfse_max_uncompr_size is cut there, as
      * scan_gzip does, and so is one with more symbols than that much output needs.
      * A stream must otherwise end in the buffer: nothing checks the size in a
@@ -92,11 +106,13 @@ bool decode_stream(const scanner_params &sp, size_t pos, size_t *src_used, uint6
      * the decoder would copy out whatever follows.
      */
     if ((status == LZFSE_DECODER_OK || status == LZFSE_DECODER_DST_FULL) && dst_used > 0) {
-        decoded = decoded->realloc(dst_used);
-        sp.recurse(decoded);            // recurse frees the sbuf
+        if (!decoded) {
+            decoded.reset(sbuf_t::sbuf_malloc(sbuf.pos0 + pos + "LZFSE", dst_used, dst_used));
+            memcpy(decoded->malloc_buf(), scratch, dst_used);
+        }
+        sp.recurse(decoded.release()->realloc(dst_used)); // recurse frees the sbuf
         return true;
     }
-    delete decoded;
     return false;
 }
 
@@ -183,6 +199,7 @@ void scan_lzfse(scanner_params &sp)
         std::vector<bool> tried;        // block starts of streams that did not decode (sized at the first)
         uint64_t failed_read = 0;       // bytes read by those streams
         uint64_t total = 0;             // bytes decoded, also from those streams
+        std::unique_ptr<uint8_t[]> scratch(new uint8_t[SCRATCH_SIZE]);
         for (size_t i = 0; i < end && total < lzfse_max_uncompr_total; i++) {
             const auto *b = static_cast<const uint8_t *>(memchr(buf + i, 'b', end - i));
             if (b == nullptr) {
@@ -207,7 +224,7 @@ void scan_lzfse(scanner_params &sp)
                 continue;
             }
             size_t used = 0;
-            if (decode_stream(sp, i, &used, &total)) {
+            if (decode_stream(sp, i, scratch.get(), &used, &total)) {
                 i += used - 1;          // continue after the stream
                 continue;
             }

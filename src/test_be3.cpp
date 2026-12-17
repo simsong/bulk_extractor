@@ -1264,13 +1264,22 @@ static long count_with_total(const std::string &input, const std::string &limit,
 TEST_CASE("e2e-decmpfs-max-uncompr-total-damaged", "[end-to-end]") {
     /* Decoding a file that turns out to be damaged counts too. A good file follows each of these: */
     const std::string size1("\x01\0\0\0\0\0\0\0", 8);
+    std::string matches("\x40\x01 ");   // LZVN: a space, 3 bytes that repeat it, and then 271 at a time
+    for (int k = 0; k < 250; k++) {
+        matches += "\xF0\xFF";
+    }
     for (const auto &[damaged, total] : std::vector<std::pair<std::string, size_t>>{
              /* t11_lzfse.txt's data, which decodes to 3000 bytes, with a size of 3001 in the header */
              {std::string("fpmc\x0B\0\0\0\xB9\x0B\0\0\0\0\0\0", 16) + decmpfs_apfs_bytes(487440, 432), 3000},
              /* LZFSE data that decodes to 40000 literals and writes none */
              {std::string("fpmc\x0B\0\0\0", 8) + size1 + LITERALS_BLOCK, 40000},
              /* 3000 LZVN opcodes that do nothing */
-             {std::string("fpmc\x07\0\0\0", 8) + size1 + std::string(3000, '\x0E'), 3000}}) {
+             {std::string("fpmc\x07\0\0\0", 8) + size1 + std::string(3000, '\x0E'), 3000},
+             /* with a size over 64 KiB in the header: the same literals fail in the first decode, into 64 KiB, ... */
+             {std::string("fpmc\x0B\0\0\0\0\0\x02\0\0\0\0\0", 16) + LITERALS_BLOCK, 40000},
+             /* ... and these 67754 bytes fill it, and are decoded again */
+             {std::string("fpmc\x07\0\0\0\0\0\x02\0\0\0\0\0", 16) + matches +
+                  std::string("\x06\0\0\0\0\0\0\0", 8), 65536 + 67754}}) {
         const std::string input = damaged + std::string("fpmc\x0B\0\0\0\x1B\0\0\0\0\0\0\0", 16) +
                                   "\xFF" " after.damaged@example.com ";
         REQUIRE(count_with_total(input, "decmpfs_max_uncompr_total", total, "-DECMPFS-") == 0);
@@ -1284,6 +1293,9 @@ TEST_CASE("e2e-lzfse-max-uncompr-total-damaged", "[end-to-end]") {
     /* Decoding a stream that turns out to be damaged counts too. A good stream follows each of these: */
     for (const auto &[damaged, total] : std::vector<std::pair<std::string, size_t>>{
              {decmpfs_apfs_bytes(573440, 383), 5000},   // raw_stream.lzfse without its end marker
+             /* a stored block of 70000 bytes, with an address: up to 65536 bytes of output first, and then whole */
+             {std::string("bvx-\x70\x11\x01\0", 8) + " in.damaged@example.com " + std::string(69976, '.'),
+              65544 + 70008},
              {LITERALS_BLOCK, 40000},                   // 40000 literals, of which it writes none
              {std::string("bvx-\0\0\0\0bvx-\0\0\0\0", 16), 16}}) {   // two empty blocks
         const std::string input = damaged + "    " + std::string("bvx-\x1B\0\0\0", 8) +
