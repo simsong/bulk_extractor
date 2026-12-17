@@ -19,8 +19,10 @@ linked from the [historical source map](#historical-source-map).
   reference decoder, vendored in `src/third_party/lzfse` with the fixes
   listed in its `VENDORED.md`. `-S decmpfs_max_uncompr_size` and
   `-S lzfse_max_uncompr_size` limit how much of each file or stream they
-  decode, 256 MiB by default. In one page, or in data decoded from one,
-  each scanner stops once it has decoded 1 GiB in total
+  decode, 256 MiB by default. Each scanner invocation stops starting new
+  objects after reaching its 1 GiB work threshold. Each recursive input
+  buffer starts a fresh count. LZFSE's pass to identify ranges already
+  decoded by DECMPFS has a separate DECMPFS budget
   (`-S decmpfs_max_uncompr_total`, `-S lzfse_max_uncompr_total`)
   ([#181](https://github.com/simsong/bulk_extractor/issues/181)).
 - `make install` also installs `LICENSE.md`, the texts in `licenses/`, and
@@ -31,7 +33,10 @@ linked from the [historical source map](#historical-source-map).
 - DECMPFS and LZFSE path replay reads up to the configured scan page plus
   margin at the requested image offset. CLI and stdin HTTP requests can
   retrieve features beyond 16 KiB. A missing compressed object at the
-  requested offset produces an error.
+  requested offset produces an error. Replay limits the number of decoder
+  steps with `-M` and allows up to 1 GiB of retained decoded buffers per
+  request. Stdin HTTP mode reports a resource error for that request and
+  continues accepting requests.
 - The LZFSE decoder rejects references to literals or decoding-table entries
   that the block did not supply. It still supports blocks that reuse tables
   from earlier in the stream. Some damaged streams now yield fewer features.

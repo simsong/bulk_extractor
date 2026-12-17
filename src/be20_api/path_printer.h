@@ -21,6 +21,11 @@ struct PrintOptions : public std::map<std::string, std::string> {
     std::string get(std::string key, std::string default_) const;
     void add_rfc822_header(std::ostream &os, std::string line);
     size_t content_length {0};
+    size_t decoded_bytes_remaining {size_t{1} << 30}; // retained decoder output along this request's path
+    struct limit_exceeded : std::runtime_error { using std::runtime_error::runtime_error; };
+    void require_output_space(uint64_t bytes) const {
+        if (bytes > decoded_bytes_remaining) throw limit_exceeded("Path replay exceeds decoded buffer limit");
+    }
 };
 
 

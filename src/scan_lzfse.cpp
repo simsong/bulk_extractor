@@ -18,6 +18,7 @@
 #include "be20_api/scanner_params.h"
 #include "be20_api/scanner_set.h"
 #include "lzfse_decoder.h"
+#include "be20_api/path_printer.h"
 #include "scan_decmpfs.h"
 
 namespace {
@@ -93,12 +94,17 @@ bool decode_stream(const scanner_params &sp, size_t pos, uint8_t *scratch, size_
         return status;
     };
     std::unique_ptr<sbuf_t> decoded;
-    const size_t scratch_size = std::min<size_t>(SCRATCH_SIZE, lzfse_max_uncompr_size);
+    const size_t output_limit = sp.pp_po ? std::min<size_t>(lzfse_max_uncompr_size, sp.pp_po->decoded_bytes_remaining)
+                                         : lzfse_max_uncompr_size;
+    if (sp.pp_po && output_limit == 0 && lzfse_max_uncompr_size) sp.pp_po->require_output_space(1);
+    const size_t scratch_size = std::min(SCRATCH_SIZE, output_limit);
     int status = decode(scratch, scratch_size);
-    if (status == LZFSE_DECODER_DST_FULL && scratch_size < lzfse_max_uncompr_size) {
-        decoded.reset(sbuf_t::sbuf_malloc(sbuf.pos0 + pos + "LZFSE", lzfse_max_uncompr_size, lzfse_max_uncompr_size));
-        status = decode(static_cast<uint8_t *>(decoded->malloc_buf()), lzfse_max_uncompr_size);
+    if (status == LZFSE_DECODER_DST_FULL && scratch_size < output_limit) {
+        decoded.reset(sbuf_t::sbuf_malloc(sbuf.pos0 + pos + "LZFSE", output_limit, output_limit));
+        status = decode(static_cast<uint8_t *>(decoded->malloc_buf()), output_limit);
     }
+    if (status == LZFSE_DECODER_DST_FULL && output_limit < lzfse_max_uncompr_size)
+        throw PrintOptions::limit_exceeded("Path replay exceeds decoded buffer limit");
     /* A stream that decodes to more than lzfse_max_uncompr_size is cut there, as
      * scan_gzip does, and so is one with more symbols than that much output needs.
      * A stream must otherwise end in the buffer: nothing checks the size in a
@@ -110,7 +116,8 @@ bool decode_stream(const scanner_params &sp, size_t pos, uint8_t *scratch, size_
             decoded.reset(sbuf_t::sbuf_malloc(sbuf.pos0 + pos + "LZFSE", dst_used, dst_used));
             memcpy(decoded->malloc_buf(), scratch, dst_used);
         }
-        sp.recurse(decoded.release()->realloc(dst_used)); // recurse frees the sbuf
+        decoded->realloc(dst_used);
+        sp.recurse(decoded.release()); // recurse frees the sbuf
         return true;
     }
     return false;

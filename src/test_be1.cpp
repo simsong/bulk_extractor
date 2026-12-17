@@ -564,7 +564,7 @@ TEST_CASE("sbuf_decompress_zlib_new", "[support]") {
  * before them: 0 is none, 18 is 28 plus a 5-bit number from the payload, 19 is 60 plus an 8-bit one.
  */
 std::vector<uint8_t> lzfse_block(uint16_t n_literals, uint16_t n_matches, size_t l_symbol,
-                                 const std::vector<uint8_t> &payload)
+                                 const std::vector<uint8_t> &payload, bool distance_table)
 {
     std::vector<uint8_t> block(772 + payload.size());    // see lzfse_compressed_block_header_v1
     auto put = [&block](size_t pos, size_t val) {
@@ -577,7 +577,7 @@ std::vector<uint8_t> lzfse_block(uint16_t n_literals, uint16_t n_matches, size_t
     put(24, payload.size());
     put(50 + 2 * l_symbol, 64);         // each table gives all of its states to one symbol
     put(90, 64);
-    put(130 + 2 * 1, 256);
+    if (distance_table) put(130 + 2 * 1, 256);
     put(258, 1024);                     // every literal state decodes to byte zero
     std::copy(payload.begin(), payload.end(), block.begin() + 772);
     return block;
@@ -686,13 +686,19 @@ TEST_CASE("lzfse_decoder", "[support]") {
     }
 
     /* t11_lzfse.txt's attribute data: an LZFSE stream of one LZVN block, which decodes to 3000 bytes.
-     * Cut off inside the block's data, it does not decode, though lzfse_decode() returns DST_FULL for it */
+     * A capacity stop and an incomplete input must be distinguishable. */
     const uint8_t *lzvn_block = image->get_buf() + 487440;
     REQUIRE(lzfse_decoder_lzfse(lzvn_block, 1000, dst.data(), dst.size(), &src_used, &dst_used, &symbols) ==
             LZFSE_DECODER_OK);
     REQUIRE(dst_used == 3000);
     REQUIRE(lzfse_decoder_lzfse(lzvn_block, 300, dst.data(), dst.size(), &src_used, &dst_used, &symbols) ==
             LZFSE_DECODER_ERROR);
+    const size_t completed_output = dst_used;
+    REQUIRE(completed_output > 0);
+    REQUIRE(lzfse_decoder_lzfse(lzvn_block, 300, dst.data(), completed_output, &src_used, &dst_used, &symbols) ==
+            LZFSE_DECODER_ERROR);
+    REQUIRE(lzfse_decoder_lzfse(lzvn_block, 1000, dst.data(), 2999, &src_used, &dst_used, &symbols) ==
+            LZFSE_DECODER_DST_FULL);
     delete image;
 }
 
@@ -737,13 +743,28 @@ TEST_CASE("lzfse_decoder_symbols", "[support]") {
     REQUIRE(symbols == 120000);
     REQUIRE(dst_used == 35000);
 
-    /* The symbols of a block that fails count too: without a table for the distances, its one match does. But
-     * a block with more literals than a block can have is not decoded. */
-    auto bad = bvx2;
-    bad[13] = 1;
-    REQUIRE(decode(bad, 5000) == LZFSE_DECODER_ERROR);
+    // A table-less first block stops at the literal lookup after charging its symbols.
+    auto no_tables = bvx2;
+    no_tables[13] = 1;
+    REQUIRE(decode(no_tables, 5000) == LZFSE_DECODER_ERROR);
     REQUIRE(symbols == 40001);
     REQUIRE(src_used == 32);
+
+    // Establish a distance table in the first block. The second supplies its
+    // own literal, L and M tables; its missing D table must not use the old one.
+    const std::vector<uint8_t> payload(8, 0);
+    const auto good = lzfse_block(28, 1, 18, payload);
+    auto pair = good;
+    pair.insert(pair.end(), good.begin(), good.end());
+    REQUIRE(decode(pair, 5000) == LZFSE_DECODER_SRC_EMPTY);
+    REQUIRE(dst_used == 56);
+    const auto missing_distance = lzfse_block(28, 1, 18, payload, false);
+    pair.resize(good.size());
+    pair.insert(pair.end(), missing_distance.begin(), missing_distance.end());
+    REQUIRE(decode(pair, 5000) == LZFSE_DECODER_ERROR);
+    REQUIRE(symbols == 2 * (28 + 1));
+    REQUIRE(dst_used == 28);
+    // An excessive literal count fails header validation before it is charged.
     REQUIRE(decode(lzfse_block(40004, 0, 0, std::vector<uint8_t>(8, 0)), 5000) == LZFSE_DECODER_ERROR);
     REQUIRE(symbols == 0);
 

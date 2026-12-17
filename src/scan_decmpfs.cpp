@@ -28,6 +28,7 @@
 #include <new>
 
 #include "be20_api/scanner_params.h"
+#include "be20_api/path_printer.h"
 #include "lzfse_decoder.h"
 #include "scan_decmpfs.h"
 
@@ -121,7 +122,7 @@ size_t decode_unit(bool lzvn, const uint8_t *src, size_t src_size, uint8_t *dst,
  * Returns the number of bytes used, or 0.
  */
 size_t decode_attribute(const sbuf_t &sbuf, size_t pos, uint8_t *scratch, const found_t &found, ranges_t *used,
-                        uint64_t *total)
+                        uint64_t *total, const PrintOptions *replay)
 {
     if (pos + HEADER_SIZE >= sbuf.bufsize || sbuf.memcmp(reinterpret_cast<const uint8_t *>("fpmc"), pos, 4) != 0) {
         return 0;
@@ -141,6 +142,7 @@ size_t decode_attribute(const sbuf_t &sbuf, size_t pos, uint8_t *scratch, const 
                                  LZFSE_DECODER_DST_FULL) {
         return 0;
     }
+    if (replay) replay->require_output_space(size);
     std::unique_ptr<sbuf_t> decoded(sbuf_t::sbuf_malloc(sbuf.pos0 + pos + "DECMPFS", size, size));
     if (decode_unit(lzvn, data, data_size, static_cast<uint8_t *>(decoded->malloc_buf()), size, true, &src_used,
                     total) == 0) {
@@ -192,7 +194,7 @@ private:
  * Returns the number of bytes from pos to the end of the last chunk decoded, or 0.
  */
 size_t decode_fork(const sbuf_t &sbuf, size_t pos, table_runs &runs, uint8_t *scratch, const found_t &found,
-                   ranges_t *used, uint64_t *total)
+                   ranges_t *used, uint64_t *total, const PrintOptions *replay)
 {
     if (pos + 8 > sbuf.bufsize) {
         return 0;
@@ -233,6 +235,7 @@ size_t decode_fork(const sbuf_t &sbuf, size_t pos, table_runs &runs, uint8_t *sc
     if (ndecode == 0) {
         return 0;
     }
+    if (replay) replay->require_output_space(ndecode * CHUNK_SIZE);
     std::unique_ptr<sbuf_t> decoded(
         sbuf_t::sbuf_malloc(sbuf.pos0 + pos + "DECMPFS", ndecode * CHUNK_SIZE, ndecode * CHUNK_SIZE));
     uint8_t *dst = static_cast<uint8_t *>(decoded->malloc_buf());
@@ -257,7 +260,8 @@ size_t decode_fork(const sbuf_t &sbuf, size_t pos, table_runs &runs, uint8_t *sc
         fork_used = end;
         add_range(used, pos + start, pos + start + src_used);
     }
-    found(decoded.release()->realloc(written));
+    decoded->realloc(written);
+    found(decoded.release());
     return fork_used;
 }
 }
@@ -265,17 +269,17 @@ size_t decode_fork(const sbuf_t &sbuf, size_t pos, table_runs &runs, uint8_t *sc
 /* One pass in order of position, so that a forensic path that starts at an
  * attribute or a fork decodes that object first when it is printed.
  */
-void decmpfs_decode_page(const sbuf_t &sbuf, const found_t &found, ranges_t *used, bool at_start_only)
+void decmpfs_decode_page(const sbuf_t &sbuf, const found_t &found, ranges_t *used, const PrintOptions *replay)
 {
     const uint8_t *buf = sbuf.get_buf();
-    const size_t end = std::min(at_start_only ? size_t{1} : sbuf.pagesize, sbuf.bufsize);
+    const size_t end = std::min(replay ? size_t{1} : sbuf.pagesize, sbuf.bufsize);
     table_runs runs(sbuf);
     std::unique_ptr<uint8_t[]> scratch(new uint8_t[CHUNK_SIZE]);
     uint64_t total = 0;                 // bytes decoded
     for (size_t pos = 0; pos < end && total < decmpfs_max_uncompr_total;) {
-        size_t n = decode_fork(sbuf, pos, runs, scratch.get(), found, used, &total);
+        size_t n = decode_fork(sbuf, pos, runs, scratch.get(), found, used, &total, replay);
         if (n == 0 && buf[pos] == 'f') {
-            n = decode_attribute(sbuf, pos, scratch.get(), found, used, &total);
+            n = decode_attribute(sbuf, pos, scratch.get(), found, used, &total, replay);
         }
         pos += std::max<size_t>(n, 1);
     }
@@ -301,7 +305,7 @@ void scan_decmpfs(scanner_params &sp)
     case scanner_params::PHASE_SCAN:
         decmpfs_decode_page(*sp.sbuf, [&sp](sbuf_t *decoded) {
             sp.recurse(decoded);        // recurse frees the sbuf
-        }, nullptr, sp.pp != nullptr);
+        }, nullptr, sp.pp_po);
         return;
 
     case scanner_params::PHASE_INIT2:

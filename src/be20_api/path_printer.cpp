@@ -6,7 +6,9 @@
 #include "utils.h"
 #include "formatter.h"
 
+#include <algorithm>
 #include <memory>
+#include <string_view>
 
 std::string PrintOptions::get(std::string key, std::string default_) const
 {
@@ -188,6 +190,22 @@ void path_printer::display_path(std::string path, const PrintOptions &po) const
 
     std::string  prefix = get_and_remove_token(path);
     const uint64_t offset = stoi64(prefix);
+    // Limit named decoder calls and the offset frames between them before reading the image.
+    const uint64_t depth_limit = ss.configured_max_depth();
+    const auto segments = static_cast<uint64_t>(std::count(path.begin(), path.end(), '-'));
+    if (segments > 2 * depth_limit + 1)
+        throw PrintOptions::limit_exceeded("Path replay exceeds recursion depth");
+    uint64_t decoders = 0;
+    std::string_view rest(path);
+    while (!rest.empty()) {
+        const auto dash = rest.find('-');
+        const auto token = rest.substr(0, dash);
+        if (!token.empty() && token != PRINT && !isdigit(static_cast<unsigned char>(token.front())) &&
+            ++decoders > depth_limit)
+            throw PrintOptions::limit_exceeded("Path replay exceeds recursion depth");
+        if (dash == std::string_view::npos) break;
+        rest.remove_prefix(dash + 1);
+    }
     const auto steps = "-" + lowerstr(path) + "-";
     size_t read_size = po.process_path_bufsize;
     if (steps.find("-lzfse-") != std::string::npos || steps.find("-decmpfs-") != std::string::npos) {
@@ -328,6 +346,12 @@ void path_printer::process_http(std::istream &is)
         if (!p2.empty() && p2.front() == '/') p2.erase(0, 1);
         try {
             display_path(p2, po);
+        } catch (const std::bad_alloc &) {
+            out << "HTTP/1.1 503 Insufficient memory" << PrintOptions::HTTP_EOL
+                << "Content-Length: 0" << PrintOptions::HTTP_EOL << PrintOptions::HTTP_EOL;
+        } catch (const PrintOptions::limit_exceeded &) {
+            out << "HTTP/1.1 413 Replay limit exceeded" << PrintOptions::HTTP_EOL
+                << "Content-Length: 0" << PrintOptions::HTTP_EOL << PrintOptions::HTTP_EOL;
         } catch (const scanner_set::NoSuchScanner &) {
             out << "HTTP/1.1 404 Unknown scanner" << PrintOptions::HTTP_EOL
                 << "Content-Length: 0" << PrintOptions::HTTP_EOL << PrintOptions::HTTP_EOL;

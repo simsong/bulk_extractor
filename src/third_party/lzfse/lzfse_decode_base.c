@@ -619,6 +619,10 @@ int lzfse_decode(lzfse_decoder_state *s) {
       dstate.d_prev = bs->d_prev;
       dstate.end_of_stream = 0;
 
+      // A previous block may have filled the caller's output buffer exactly.
+      if (s->dst == s->dst_end && bs->n_raw_bytes != 0)
+        return LZFSE_STATUS_DST_FULL;
+
       // Run LZVN decoder
       lzvn_decode(&dstate);
 
@@ -645,8 +649,8 @@ int lzfse_decode(lzfse_decoder_state *s) {
           dstate.end_of_stream)
         return LZFSE_STATUS_ERROR;
 
-      // Here, block is not done and state is valid, so we need more space in dst.
-      return LZFSE_STATUS_DST_FULL;
+      // Pending literal or match bytes distinguish a capacity stop from bad input.
+      return (dstate.L || dstate.M) ? LZFSE_STATUS_DST_FULL : LZFSE_STATUS_ERROR;
     }
 
     default:

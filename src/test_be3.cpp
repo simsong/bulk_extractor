@@ -1622,7 +1622,7 @@ static std::string gzip_compress(const std::string &data)
 
 TEST_CASE("path-printer-stops-after-printing", "[path_printer]") {
     /* A path is printed once, although the gzip scanner would go on to decode and print the second stream */
-    const auto print_path = [](const std::string &data, const std::string &path) {
+    const auto print_path = [](const std::string &data, const std::string &path, const PrintOptions *options = nullptr) {
         const auto input = NamedTemporaryDirectory() / "input.raw";
         std::ofstream input_file(input, std::ios::binary);
         input_file.write(data.data(), data.size());
@@ -1640,7 +1640,8 @@ TEST_CASE("path-printer-stops-after-printing", "[path_printer]") {
         auto reader = image_process::open( sc.input_fname, false, 65536, 65536 );
         std::stringstream str;
         class path_printer pp(ss, reader.get(), str);
-        pp.process_path(path);
+        if (options) pp.display_path(path, *options);
+        else pp.process_path(path);
         return str.str();
     };
     std::ifstream gzip_file(test_dir() / "test_hello.gz", std::ios::binary);
@@ -1651,6 +1652,12 @@ TEST_CASE("path-printer-stops-after-printing", "[path_printer]") {
     /* Two gzip streams that each hold test_hello.gz, and two gzip steps */
     const std::string nested = gzip_compress(gzip);
     REQUIRE( print_path(nested + nested, "0-GZIP-0-GZIP-0/r") == "16\r\nhello@world.com\n" );
+    PrintOptions limited;
+    limited.print_mode = PrintOptions::MODE_RAW;
+    limited.decoded_bytes_remaining = gzip.size() + 15;
+    REQUIRE_THROWS_AS(print_path(nested, "0-GZIP-0-GZIP-0", &limited), PrintOptions::limit_exceeded);
+    ++limited.decoded_bytes_remaining;
+    REQUIRE(print_path(nested, "0-GZIP-0-GZIP-0", &limited) == "16\r\nhello@world.com\n");
 }
 
 TEST_CASE("path-printer-decmpfs", "[path_printer]") {
@@ -1699,16 +1706,22 @@ TEST_CASE("replay-long-stored-lzfse", "[path_printer]") {
     REQUIRE(output.str() == "24\r\n" + marker);
 
     scanner_config sc;
+    sc.max_depth = 1;
     scanner_set ss(sc, feature_recorder_set::flags_disabled(), nullptr);
     ss.add_scanners(scanners_builtin);
     ss.apply_scanner_commands();
     auto reader = image_process::open(input, false, 16384, 20480);
     output.str("");
     path_printer printer(ss, reader.get(), output, reader->pagesize + reader->margin);
-    std::istringstream requests("GET /0-LZFSE-24000 HTTP/1.1\r\n\r\n"
+    PrintOptions limited;
+    limited.decoded_bytes_remaining = payload.size() - 1;
+    REQUIRE_THROWS_AS(printer.display_path("7-LZFSE-24000", limited), PrintOptions::limit_exceeded);
+    std::istringstream requests("GET /7-LZFSE-0-LZFSE-0 HTTP/1.1\r\n\r\n"
+                                "GET /0-LZFSE-24000 HTTP/1.1\r\n\r\n"
                                 "GET /7-LZFSE-24000 HTTP/1.1\r\nRange: bytes=0-23\r\n\r\n");
     printer.process_http(requests);
-    REQUIRE(output.str() == "HTTP/1.1 404 Path unavailable\r\nContent-Length: 0\r\n\r\n"
+    REQUIRE(output.str() == "HTTP/1.1 413 Replay limit exceeded\r\nContent-Length: 0\r\n\r\n"
+                            "HTTP/1.1 404 Path unavailable\r\nContent-Length: 0\r\n\r\n"
                             "Content-Length: 24\r\nContent-Range: bytes 0-23\r\n"
                             "X-Range-Available: bytes 0-8767\r\n\r\n" + marker +
                             "HTTP/1.1 501 Method not implemented\r\n\r\n");

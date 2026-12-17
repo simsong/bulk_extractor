@@ -59,6 +59,9 @@ the command-line tool and `lzfse_decode.c` (`lzfse_decode_buffer()`, which
   (and up to three literals per block as padding), but a 40-byte block can have
   40,000 literals that it does not use and 10,000 empty matches, and 1 MB of
   such blocks takes more than a second to decode and writes nothing.
+- For an embedded LZVN block, the wrapper reports a capacity stop when the
+  child decoder has literal or match bytes left to emit. An incomplete
+  opcode after the last complete output byte is a decoding error.
 - The block decoder and FSE table initializers now bound
   literal copies by the current block's declared literal count. Track the
   initialized entries in each decoding table and check the state before a

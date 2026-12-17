@@ -10,6 +10,7 @@
 #include <cerrno>
 #include <cctype>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <algorithm>
@@ -244,7 +245,7 @@ sbuf_t* sbuf_t::sbuf_malloc(pos0_t pos0, const std::string &str)
 
 
 /*
- * Deletes this sbuf and allocates a new one.
+ * Shrink the owned storage and return this sbuf.
  */
 sbuf_t *sbuf_t::realloc(size_t newsize)
 {
@@ -274,26 +275,9 @@ sbuf_t *sbuf_t::realloc(size_t newsize)
         throw std::runtime_error("sbuf_t::realloc attempt on an sbuf that has a histogram");
     }
 
-#ifdef OLD_CODE
-    malloced = ::realloc(malloced, newsize);
-    if (malloced==nullptr) {
-        throw std::bad_alloc();
-    }
-    sbuf_t *ret = new sbuf_t(pos0, nullptr,
-                             static_cast<const uint8_t *>(malloced), newsize, newsize,
-                             0);
-    ret->malloced = malloced;           // ret will delete it
-    ret->buf_writable = static_cast<uint8_t *>(malloced);
-    buf          = nullptr;             // don't print it.
-    malloced     = nullptr;             // prevent double deletion
-    buf_writable = nullptr;             // no longer writable
-    delete this;                        // this is a move
-    return ret;
-#else
-    malloced = ::realloc(malloced, newsize);
-    if (malloced==nullptr) {
-        throw std::bad_alloc();
-    }
+    void *resized = ::realloc(malloced, newsize);
+    if (!resized && newsize != 0) throw std::bad_alloc();
+    malloced = resized;
     buf_writable = static_cast<uint8_t *>(malloced);
 
     /* These are all const, and we're going to nuke them. Have pitty on my const sole.  */
@@ -301,7 +285,6 @@ sbuf_t *sbuf_t::realloc(size_t newsize)
     *(const_cast<size_t *>(&bufsize))      = newsize;
     *(const_cast<size_t *>(&pagesize))     = newsize;
     return this;
-#endif
 }
 
 /** Allocate a subset of an sbuf's memory to a child sbuf.
@@ -466,15 +449,16 @@ sbuf_t* sbuf_t::map_file(const std::filesystem::path fname) {
 sbuf_t* sbuf_t::sbuf_malloc(pos0_t pos0_, size_t bufsize_, size_t pagesize_)
 {
     assert( bufsize_ >= pagesize_ );
-    uint8_t *new_malloced = bufsize_ == 0 ? nullptr : static_cast<uint8_t *>(malloc(bufsize_));
-    if (bufsize_ != 0 && new_malloced == nullptr) {
+    std::unique_ptr<uint8_t, decltype(&std::free)> storage(
+        bufsize_ ? static_cast<uint8_t *>(std::malloc(bufsize_)) : nullptr, &std::free);
+    if (bufsize_ != 0 && !storage) {
         throw std::bad_alloc();
     }
     sbuf_t *ret = new sbuf_t(pos0_, nullptr,
-                             new_malloced, bufsize_, pagesize_,
+                             storage.get(), bufsize_, pagesize_,
                              NO_FD);
-    ret->malloced = static_cast<void *>(new_malloced);
-    ret->buf_writable = new_malloced;
+    ret->buf_writable = storage.get();
+    ret->malloced = storage.release();
     assert(ret->buf == ret->malloced);
     assert(ret->buf == ret->buf_writable);
     if (debug_alloc) {

@@ -240,6 +240,7 @@ public:
     size_t feature_recorder_count() const { return fs.feature_recorder_count(); };
     void   dump_name_count_stats() const  { if (writer) fs.dump_name_count_stats(*writer); }; // passthrough
 
+    uint32_t configured_max_depth() const { return sc.max_depth; }
     std::string get_help() const          { return sc.get_help(); }
 
     /* Run-time configuration for all of the scanners (per-scanner configuration is stored in sc)

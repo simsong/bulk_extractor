@@ -85,6 +85,10 @@ and margin
 as the original scan. Replay reads up to that combined size at the image offset.
 An explicit path may invoke a registered scanner even if it is disabled for
 normal scanning.
+Replay accepts up to
+.B \-M
+decoder steps. A request can retain up to 1 GiB of decoded output across
+those steps, in addition to its input window and decoder work buffers.
 .TP
 .B -A, --offset_add \fIBYTES\fR
 Add

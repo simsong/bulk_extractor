@@ -43,7 +43,11 @@ bool scanner_params::check_previously_processed(const sbuf_t &s) const
 void scanner_params::recurse(const sbuf_t* new_sbuf) const {
     if (pp!=nullptr) {                  // we have a path printer; call that instead
         std::unique_ptr<const sbuf_t> child(new_sbuf);
+        PrintOptions options = *pp_po;
+        options.require_output_space(child->bufsize);
+        options.decoded_bytes_remaining -= child->bufsize;
         scanner_params sp_new(*this, child.get(), pp_path);
+        sp_new.pp_po = &options;
         pp->process_sp(sp_new);
         return;
     }
