@@ -934,7 +934,7 @@ TEST_CASE("decmpfs_decode_page", "[scanners]") {
 TEST_CASE("lzfse-falls-back-after-decmpfs-handoff-failure", "[scanners]") {
     struct failing_handoff : scanner_params {
         using scanner_params::scanner_params;
-        mutable std::vector<std::string> received;
+        mutable std::vector<std::string> received {};
         void recurse(const sbuf_t *child) const override {
             std::unique_ptr<const sbuf_t> owned(child);
             const auto path = child->pos0.str();
