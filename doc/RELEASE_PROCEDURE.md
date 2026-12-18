@@ -33,8 +33,8 @@ or reuse it. There are two supported ways to create the GitHub *draft* release:
    `.github/workflows/release.yml` for that tag. The workflow waits for the
    successful source-distribution and MinGW runs for the tagged commit, builds
    and install-tests amd64 and arm64 Snap packages, assembles the source
-   archive, Windows executable, Snap packages, and `SHA256SUMS`, then creates
-   a draft release.
+   archive, Windows executable and its license texts, Snap packages, and
+   `SHA256SUMS`, then creates a draft release.
 2. **Manual draft:** Go to [Releases](https://github.com/simsong/bulk_extractor/releases),
    click **Draft a new release**, choose the existing signed tag, title it
    `BE vX.Y.Z`, generate or paste the reviewed notes, attach the verified
@@ -102,6 +102,7 @@ draft.
 
    - `bulk_extractor-X.Y.Z.tar.gz`;
    - `bulk_extractor64.exe`;
+   - `bulk_extractor64-licenses.txt`;
    - one tested `*_amd64.snap` and one tested `*_arm64.snap`.
 
    GitHub also shows its automatically generated source ZIP and tarball. Leave
@@ -212,9 +213,9 @@ publisher. It invokes `scripts/release.sh`, which preflights every required
 input, requires `RELEASE_SOURCE_DIR` to name a Git worktree, creates a detached
 temporary worktree at `HEAD`, and runs bootstrap,
 macOS `make distcheck`, and container gates there. It captures logs and source
-provenance, stages the source archive and supplied artifact inputs in
-`release-artifacts/`, writes `SHA256SUMS` with `shasum` or `sha256sum`, then
-removes the worktree. It refuses
+provenance, stages the source archive, the supplied artifact inputs, and
+`bulk_extractor64-licenses.txt` in `release-artifacts/`, writes `SHA256SUMS`
+with `shasum` or `sha256sum`, then removes the worktree. It refuses
 to run from a checkout with tracked or staged changes, to overwrite an existing
 artifact directory, or to proceed when an input is absent. The active checkout
 is not built, configured, or cleaned by the release process.
@@ -256,6 +257,9 @@ directory:
 
 - `bulk_extractor-X.Y.Z.tar.gz`
 - `bulk_extractor64.exe`
+- `bulk_extractor64-licenses.txt`, with `LICENSE.md`, the texts in
+  `licenses/`, and Apple's license for the LZFSE decoder, taken from the
+  source archive
 - `SHA256SUMS`
 
 To test assembly without a tag, GitHub credentials, or a release mutation,
@@ -281,6 +285,7 @@ The staged set must contain:
 | --- | --- | --- |
 | Source archive | `make distcheck` | Version and source-tag match |
 | Windows `.exe` | MinGW workflow | Exact artifact passed Windows test |
+| Windows license texts | Assembly script or `make release` | Contains `LICENSE.md`, the texts in `licenses/`, and Apple's license for the LZFSE decoder |
 | Snap packages | Release workflow | amd64 and arm64 packages passed confined install tests |
 | Debian `.deb` | [#622][deb-issue] | Clean package build and installed-package smoke test; direct-download artifact only |
 | RPM/SRPM | [#623][rpm-issue] | Clean RPM build and installed-package smoke test; direct-download artifact only |

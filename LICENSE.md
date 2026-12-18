@@ -44,6 +44,12 @@ Licensed under the MIT License
 * src/scan_json.cpp is Copyright (C) 2021 Simson L. Garfinkel and Jan Gruber
 
 
+Licensed under the BSD 3-Clause License
+
+* src/third_party/lzfse is Copyright (c) 2015-2016, Apple Inc. The license is in
+ src/third_party/lzfse/LICENSE.
+
+
 Licensed under General Public License version 3 and later
 
 * src/pyxpress.c is Copyright 2008 (C) Matthieu Suiche. <msuiche[at]gmail.com>

@@ -609,10 +609,7 @@ void scanner_set::apply_scanner_commands() {
 
 bool scanner_set::is_scanner_enabled(const std::string& name)
 {
-    scanner_t* scanner = get_scanner_by_name(name);
-    {
-        return enabled_scanners.find(scanner) != enabled_scanners.end();
-    }
+    return is_scanner_enabled(get_scanner_by_name(name));
 }
 
 // put the enabled scanners into the vector
@@ -727,7 +724,12 @@ void scanner_set::schedule_sbuf(const sbuf_t *sbufp)
          || debug_flags.debug_scanners_same_thread==true
          || (sbufp->depth() > 0 && sbufp->bufsize < SAME_THREAD_SBUF_SIZE)
          || (sbufp->has_parent())) {
-        process_sbuf(sbufp);
+        try {
+            process_sbuf(sbufp);
+        } catch (...) {
+            drop_sbuf_reference(sbufp);
+            throw;
+        }
         release_sbuf(sbufp);            // will delete if no one else has a copy
         return;
     }
@@ -754,14 +756,20 @@ void scanner_set::retain_sbuf(const sbuf_t *sbufp)
 
 void scanner_set::release_sbuf(const sbuf_t *sbufp)
 {
+    const auto drop = [this](const sbuf_t *s) { drop_sbuf_reference(s); };
+    std::unique_ptr<const sbuf_t, decltype(drop)> reference(sbufp, drop);
     if (debug_flags.debug_sbuf_gc ||
         ( debug_flags.debug_sbuf_gc0 && sbufp->depth()==0)){
         const std::lock_guard<std::mutex> lock(cerrM);
         std::cerr << "release_sbuf " << sbufp->pos0 << std::endl;
     }
-    update_queue_stats( sbufp, -1 );
     thread_set_status(sbufp->pos0.str() + " release_sbuf");
     record_work_end( sbufp );
+}
+
+void scanner_set::drop_sbuf_reference(const sbuf_t *sbufp) noexcept
+{
+    update_queue_stats(sbufp, -1);
     if (--sbufp->reference_count == 0 ){
         delete sbufp;
     }
@@ -1083,10 +1091,20 @@ void scanner_set::process_sbuf(const sbuf_t* sbufp)
         // Process if not threading or if we are supposed to process all in the same thread
         retain_sbuf(sbufp);
         if (!threading || debug_flags.debug_scanners_same_thread) {
-            process_sbuf(sbufp, it);
+            try {
+                process_sbuf(sbufp, it);
+            } catch (...) {
+                drop_sbuf_reference(sbufp);
+                throw;
+            }
             release_sbuf(sbufp);
         } else {
-            pool.push_task(sbufp, it);
+            try {
+                pool.push_task(sbufp, it);
+            } catch (const std::bad_alloc &) {
+                // The current page still owns a reference. Run this scanner without a queue slot.
+                process_sbuf(sbufp, it);
+            }
         }
     }
     thread_set_status("IDLE");

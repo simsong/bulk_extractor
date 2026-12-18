@@ -85,7 +85,7 @@ public:
 
     // bulk_extractor specialiations
     class scanner_set &ss;		// one for all the threads; fs and fr are threadsafe
-    std::queue<struct work_unit *> work_queue  {};	// work to be done - here it is just a list of sbufs.
+    std::queue<work_unit> work_queue {}; // owns queued work units by value
     aftimer		       main_wait_timer {};	// time spend waiting
     std::atomic<uint64_t>      total_worker_wait_ns {0};
     int                        mode {0}; // protected by M; 0=running, 2=stop workers

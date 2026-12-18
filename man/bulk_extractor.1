@@ -78,6 +78,25 @@ for interactive input, or
 or
 .B -p --http
 for HTTP input.
+For paths containing DECMPFS or LZFSE, use the same page size
+.RB ( \-G )
+and margin
+.RB ( \-g )
+as the original scan. Replay reads up to that combined size at the image offset.
+An explicit path may invoke a registered scanner even if it is disabled for
+normal scanning.
+Replay accepts up to
+.B \-M
+decoder steps. The default limit on retained decoded output across those
+steps is 1 GiB, in addition to the input window and decoder work buffers.
+For a scan result with larger decoded ancestors, set
+.B \-\-replay-bytes
+to the required byte count when starting the replay process.
+The setting applies to each request in an interactive or stdin HTTP session.
+A multi-chunk DECMPFS resource fork reserves 65,536 bytes per selected
+chunk before decoding. Allow that full capacity in addition to retained
+ancestor buffers, even when the final chunk is short. After decoding,
+only the actual output counts against subsequent steps.
 .TP
 .B -A, --offset_add \fIBYTES\fR
 Add

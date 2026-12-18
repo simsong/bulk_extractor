@@ -28,6 +28,7 @@ SCANNER(vehicle)
 
 SCANNER(aes)
 SCANNER(base64)
+SCANNER(decmpfs)
 SCANNER(elf)
 SCANNER(exif)    // JPEG carver
 
@@ -43,6 +44,7 @@ SCANNER(hiberfile)
 SCANNER(httplogs)
 SCANNER(json)
 SCANNER(kml)
+SCANNER(lzfse)
 SCANNER(msxml)
 SCANNER(net)
 SCANNER(ntfsindx)    // scanner provided by 4n6ist:

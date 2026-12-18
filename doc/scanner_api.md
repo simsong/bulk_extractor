@@ -39,6 +39,11 @@ sequenceDiagram
 
 Help does not call `PHASE_SCAN` or `PHASE_SHUTDOWN`.
 
+During explicit forensic path replay (`-p`), the printer invokes each named
+registered decoder directly with `PHASE_SCAN`. This also applies to scanners
+disabled for normal scanning. A scanner that supports replay must handle
+`sp.pp != nullptr` without relying on enabled-only initialization or recorders.
+
 ### Disabled scanner
 
 ```mermaid

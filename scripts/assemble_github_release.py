@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import hashlib
 import json
 import re
@@ -22,6 +23,7 @@ CONFIGURE_VERSION_RE = re.compile(r"^AC_INIT\(\[BULK_EXTRACTOR\],\[([^]]+)\]", r
 SOURCE_WORKFLOW = "create-release-installer.yml"
 WINDOWS_WORKFLOW = "mingw.yml"
 WINDOWS_ARTIFACT = "bulk_extractor-windows-x86_64"
+LICENSE_TEXTS = ("LICENSE.md", "licenses/*", "src/third_party/lzfse/LICENSE")
 RUNS_KEY = "workflow_runs"
 ID_KEY = "id"
 STATUS_KEY = "status"
@@ -127,6 +129,23 @@ def archive_version(archive: Path) -> str:
     return match.group(1)
 
 
+def license_notices(archive: Path) -> bytes:
+    """Return LICENSE.md and the other license texts, as `tail -n +1` prints them in scripts/release.sh."""
+    sections = []
+    with tarfile.open(archive, "r:gz") as source:
+        members = {member.name.partition("/")[2]: member for member in source.getmembers() if member.isfile()}
+        for pattern in LICENSE_TEXTS:
+            names = sorted(fnmatch.filter(members, pattern))
+            if not names:
+                raise ValueError(f"{archive} does not contain {pattern}")
+            for name in names:
+                extracted = source.extractfile(members[name])
+                if extracted is None:
+                    raise ValueError(f"could not read {name} from {archive}")
+                sections.append(f"==> {name} <==\n".encode() + extracted.read())
+    return b"\n".join(sections)
+
+
 def sha256(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as stream:
@@ -145,15 +164,19 @@ def assemble(identity: ReleaseIdentity, source_archive: Path, windows_executable
         raise ValueError("Windows executable must be a non-empty file")
     if output_dir.exists() and any(output_dir.iterdir()):
         raise ValueError(f"output directory must be empty: {output_dir}")
+    notices = license_notices(source_archive)
     output_dir.mkdir(parents=True, exist_ok=True)
     staged_archive = output_dir / expected_archive
     staged_windows = output_dir / "bulk_extractor64.exe"
+    staged_licenses = output_dir / "bulk_extractor64-licenses.txt"
     shutil.copy2(source_archive, staged_archive)
     shutil.copy2(windows_executable, staged_windows)
+    staged_licenses.write_bytes(notices)
+    assets = [staged_archive, staged_windows, staged_licenses]
     checksums = output_dir / "SHA256SUMS"
-    checksums.write_text("".join(f"{sha256(path)}  {path.name}\n" for path in (staged_archive, staged_windows)))
-    progress(f"assembled source archive, Windows executable, and SHA256SUMS in {output_dir}")
-    return [staged_archive, staged_windows, checksums]
+    checksums.write_text("".join(f"{sha256(path)}  {path.name}\n" for path in assets))
+    progress(f"assembled source archive, Windows executable and license texts, and SHA256SUMS in {output_dir}")
+    return [*assets, checksums]
 
 
 def publish_draft(repo: str, identity: ReleaseIdentity, assets: list[Path]) -> None:

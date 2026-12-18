@@ -44,6 +44,9 @@ EXTRA_DIST = $(SRC_WIN_DIST) $(AUTO_DOC_FILES) $(AUTO_ETC_FILES) $(AUTO_LICENSES
 	$(srcdir)/dfxml_schema/ref/dc.xsd \
 	$(srcdir)/dfxml_schema/ref/xml.xsd
 
+# Binary packages need the license texts: LICENSE.md, licenses/ and Apple's for the LZFSE decoder.
+nobase_doc_DATA = LICENSE.md $(AUTO_LICENSES) src/third_party/lzfse/LICENSE
+
 distclean2:
 	@echo Deleting:
 	@find . \

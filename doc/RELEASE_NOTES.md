@@ -13,6 +13,44 @@ linked from the [historical source map](#historical-source-map).
 
 ## Unreleased
 
+- The new `decmpfs` and `lzfse` scanners, on by default, decode the files
+  that macOS stores compressed with LZVN or LZFSE (decmpfs types 7, 8, 11
+  and 12) on HFS+ and APFS, and other LZFSE streams. They use Apple's
+  reference decoder, vendored in `src/third_party/lzfse` with the fixes
+  listed in its `VENDORED.md`. `-S decmpfs_max_uncompr_size` and
+  `-S lzfse_max_uncompr_size` limit how much of each file or stream they
+  decode, 256 MiB by default. Each scanner invocation stops starting new
+  objects after reaching its 1 GiB work threshold. Each recursive input
+  buffer starts a fresh count
+  (`-S decmpfs_max_uncompr_total`, `-S lzfse_max_uncompr_total`).
+  With both scanners enabled, DECMPFS processes each input buffer once.
+  LZFSE skips only the source ranges for files successfully submitted
+  ([#181](https://github.com/simsong/bulk_extractor/issues/181)).
+  After one object encounters an allocation failure, DECMPFS continues
+  looking for later objects on the same page and reports the failure in
+  `alerts.txt`. An affected scan can have missing features. To recover
+  them, restore available memory and rescan into a fresh output directory.
+- `make install` also installs `LICENSE.md`, the texts in `licenses/`, and
+  Apple's license for the LZFSE decoder, so the Debian, RPM, and Snap
+  packages contain them. Releases have the same texts in
+  `bulk_extractor64-licenses.txt`, next to `bulk_extractor64.exe`. The RPM
+  license field now lists `BSD-3-Clause`.
+- DECMPFS and LZFSE path replay reads up to the configured scan page plus
+  margin at the requested image offset. CLI and stdin HTTP requests can
+  retrieve features beyond 16 KiB. A missing compressed object at the
+  requested offset produces an error. Replay limits the number of decoder
+  steps with `-M` and defaults to 1 GiB of retained decoded buffers per
+  request. Set `--replay-bytes` at startup to retrieve paths whose decoded
+  ancestors exceed that default. For a multi-chunk DECMPFS fork, allow
+  64 KiB per selected chunk in addition to any retained ancestors. The
+  decoder releases unused capacity before the next step.
+  Stdin HTTP and interactive sessions report allocation failures
+  and accept subsequent requests. Repeated ZIP paths in a session can
+  retrieve the same entry. Replay reads the requested bytes without
+  writing carved files.
+- The LZFSE decoder rejects references to literals or decoding-table entries
+  that the block did not supply. It still supports blocks that reuse tables
+  from earlier in the stream. Some damaged streams now yield fewer features.
 - Stop the path printer (`-p`) once it has printed the path. For a path
   with a nonzero offset after a decoding step, or with two decoding
   steps, the scanner went on decoding the rest of the 16 KiB that the

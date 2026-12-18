@@ -26,6 +26,11 @@ bulk_extractor provides other materials with different licenses than the
 ones mentioned previously. Copies of the licenses mentioned below can be
 found under the licenses/ directory.
 
+Licensed under the BSD 3-Clause License
+
+* src/third_party/lzfse is Copyright (c) 2015-2016, Apple Inc. The license is in
+ src/third_party/lzfse/LICENSE.
+
 Licensed under the Common Public License 1.0
 
 * src/tsk3 includes SleuthKit 3 include files that are party of

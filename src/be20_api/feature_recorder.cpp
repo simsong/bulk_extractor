@@ -315,6 +315,7 @@ std::string feature_recorder::sanitize_filename(std::string in)
 #include <iomanip>
 std::string feature_recorder::carve(const sbuf_t& header, const sbuf_t& data, std::string ext, time_t mtime)
 {
+    if (fs.flags.disabled) return NO_CARVED_FILE;
     switch (carve_mode) {
     case feature_recorder_def::CARVE_NONE:
         return NO_CARVED_FILE; // carve nothing

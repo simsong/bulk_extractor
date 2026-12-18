@@ -585,6 +585,31 @@ TEST_CASE("test_gzip", "[phase1]") {
 }
 
 /****************************************************************
+ * scan_decmpfs and scan_lzfse
+ ****************************************************************/
+
+TEST_CASE("test_decmpfs", "[phase1]") {
+    /* A file of each kind in decmpfs_apfs.raw, which tests/decmpfs_images.md describes */
+    std::vector<Check> ex {
+        Check("email.txt", Feature("380928-DECMPFS-1000", "type7.lzvn@example.com", " 000028 of a de type7.lzvn@example.com 029 of a decmpf")),
+        Check("email.txt", Feature("389120-DECMPFS-200", "type7.stored@example.com", "05 of a decmpfs type7.stored@example.com a decmpfs test ")),
+        Check("email.txt", Feature("393216-DECMPFS-65524", "chunk.boundary@example.com", "s test file\\012lin chunk.boundary@example.com ile\\012line 001873")),
+        Check("email.txt", Feature("393216-DECMPFS-140000", "type8.lzvn@example.com", "cmpfs test file type8.lzvn@example.com s test file\\012lin")),
+        Check("email.txt", Feature("413696-DECMPFS-66036", "type8.stored@example.com", " file\\012line 0000 type8.stored@example.com line 000015 of ")),
+        Check("email.txt", Feature("483328-DECMPFS-9000", "type8.slack@example.com", " test file\\012line type8.slack@example.com  file\\012line 0002")),
+        Check("email.txt", Feature("485734-LZFSE-1000", "in.the.slack@example.com", " 000028 of a de in.the.slack@example.com 9 of a decmpfs ")),
+        Check("email.txt", Feature("487424-DECMPFS-1000", "type11.lzfse@example.com", " 000028 of a de type11.lzfse@example.com 9 of a decmpfs ")),
+        Check("email.txt", Feature("491520-DECMPFS-200", "type11.stored@example.com", "05 of a decmpfs type11.stored@example.com  decmpfs test f")),
+        Check("email.txt", Feature("495616-DECMPFS-10000", "type12.chunk0@example.com", "85 of a decmpfs type12.chunk0@example.com  decmpfs test f")),
+        Check("email.txt", Feature("495616-DECMPFS-80000", "type12.chunk1@example.com", "85 of a decmpfs type12.chunk1@example.com  decmpfs test f")),
+        Check("email.txt", Feature("495616-DECMPFS-140000", "type12.chunk2@example.com", "cmpfs test file type12.chunk2@example.com est file\\012line 0")),
+        Check("email.txt", Feature("503808-DECMPFS-66036", "type12.stored@example.com", " file\\012line 0000 type12.stored@example.com ine 000015 of a")),
+        Check("email.txt", Feature("573440-LZFSE-2500", "raw.stream@example.com", "\\012line 000071 of raw.stream@example.com e 000072 of a d")),
+    };
+    validate("decmpfs_apfs.raw", ex);
+}
+
+/****************************************************************
  * scan_json
  ****************************************************************/
 

@@ -37,4 +37,8 @@ int run_be(std::ostream &cout, std::ostream &cerr, const char **argv);
 int run_be(std::ostream &ss, const char **argv);
 
 
+// Build a test LZFSE block with fully specified, single-symbol tables.
+std::vector<uint8_t> lzfse_block(uint16_t n_literals, uint16_t n_matches, size_t l_symbol,
+                                 const std::vector<uint8_t> &payload, bool distance_table = true);
+
 #endif

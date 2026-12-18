@@ -174,5 +174,6 @@ jobs:
             --generate-notes \
             release-assets/bulk_extractor-*.tar.gz \
             release-assets/bulk_extractor64.exe \
+            release-assets/bulk_extractor64-licenses.txt \
             release-assets/*.snap \
             release-assets/SHA256SUMS

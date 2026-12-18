@@ -141,10 +141,8 @@ public:;
     void wbuf(size_t i, uint8_t val);   // write to location i with val
 
     /*
-     * the following must be used like this:
-     * sbuf = sbuf->realloc(newsize);
-     * this is the only way to modify the const bufsize and pagesize.
-     * Note that newsize should be smaller than the original size.
+     * Shrink owned storage in place and return this sbuf. A failed allocation
+     * leaves the original buffer owned by the caller's sbuf.
      */
     sbuf_t *realloc(size_t newsize);
 

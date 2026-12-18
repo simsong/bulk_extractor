@@ -240,6 +240,7 @@ public:
     size_t feature_recorder_count() const { return fs.feature_recorder_count(); };
     void   dump_name_count_stats() const  { if (writer) fs.dump_name_count_stats(*writer); }; // passthrough
 
+    uint32_t configured_max_depth() const { return sc.max_depth; }
     std::string get_help() const          { return sc.get_help(); }
 
     /* Run-time configuration for all of the scanners (per-scanner configuration is stored in sc)
@@ -269,6 +270,7 @@ public:
                        const char enable_opt, const char disable_opt);
     void apply_scanner_commands(); // applies all of the enable/disable commands and create the feature recorders
     bool is_scanner_enabled(const std::string& name);      // report if it is enabled or not
+    bool is_scanner_enabled(scanner_t *scanner) const { return enabled_scanners.count(scanner) != 0; }
     std::vector<std::string> get_enabled_scanners() const; // put names of the enabled scanners into the vector
     bool is_find_scanner_enabled();                        // return true if a find scanner is enabled
     void dump_enabled_scanner_config() const;  // dump the enabled scanners to dfxml writer
@@ -305,6 +307,7 @@ public:;
     // These are for garbage collection:
     void retain_sbuf(const sbuf_t *sbuf);    // note that sbuf is now in use
     void release_sbuf(const sbuf_t *sbuf);   // decrease reference count and delete if refcount is 0
+    void drop_sbuf_reference(const sbuf_t *sbuf) noexcept; // release ownership without recording completed work
 
     // Scanner Support
     // Management of previously seen data
