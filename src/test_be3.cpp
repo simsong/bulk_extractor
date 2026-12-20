@@ -1105,7 +1105,7 @@ TEST_CASE("e2e-jpeg-carving-respects-recorder-size-limits", "[end-to-end]") {
     }
 }
 
-/* Run bulk_extractor on an image, decmpfs_apfs.raw by default, and return email.txt. All four decoding
+/* Run bulk_extractor on an image, decmpfs_apfs.raw by default, and return email.txt. All five decoding
  * limits are set on every run, because a limit set with -S stays set for the later runs in this process.
  */
 static std::vector<std::string> decmpfs_e2e_email(const std::vector<std::string> &options,
@@ -1118,7 +1118,8 @@ static std::vector<std::string> decmpfs_e2e_email(const std::vector<std::string>
                                    "-S", "decmpfs_max_uncompr_size=" + std::to_string(decmpfs_max_uncompr_size),
                                    "-S", "lzfse_max_uncompr_size=" + std::to_string(lzfse_max_uncompr_size),
                                    "-S", "decmpfs_max_uncompr_total=1073741824",
-                                   "-S", "lzfse_max_uncompr_total=1073741824"};
+                                   "-S", "lzfse_max_uncompr_total=1073741824",
+                                   "-S", "gzip_max_uncompr_total=1073741824"};
     args.insert(args.end(), options.begin(), options.end());
     args.insert(args.end(), {"-1q", "-o", outdir.string(), image.string()});
     std::vector<const char *> argv;
@@ -1252,8 +1253,8 @@ static const std::string LITERALS_BLOCK = [] {
     return std::string(block.begin(), block.end());
 }();
 
-/* Run bulk_extractor on input with the limit (decmpfs_max_uncompr_total or lzfse_max_uncompr_total) set to
- * total, and return how many lines of email.txt contain feature */
+/* Run bulk_extractor on input with the limit (decmpfs_max_uncompr_total, lzfse_max_uncompr_total or
+ * gzip_max_uncompr_total) set to total, and return how many lines of email.txt contain feature */
 static long count_with_total(const std::string &input, const std::string &limit, size_t total,
                              const std::string &feature)
 {
@@ -1625,6 +1626,50 @@ static std::string gzip_compress(const std::string &data)
     out.resize(zs.total_out);
     deflateEnd(&zs);
     return out;
+}
+
+TEST_CASE("e2e-gzip-max-uncompr-total", "[end-to-end]") {
+    /* size bytes of spaces with an address 1000 bytes before the end */
+    const auto text = [](size_t size, const std::string &address) {
+        return std::string(size - 1000, ' ') + address + std::string(1000 - address.size(), ' ');
+    };
+    /* Three gzip streams that decompress to 3000, 3000 and 65536 bytes. With a limit of 6000 only the first two
+     * are decompressed, and with one byte more all of the third is too. */
+    const auto three_streams = [&text](const std::string &name) {
+        return gzip_compress(text(3000, name + ".first@example.com")) +
+               gzip_compress(text(3000, name + ".second@example.com")) +
+               gzip_compress(text(65536, name + ".third@example.com"));
+    };
+    const std::string streams = three_streams("page1");
+    REQUIRE(count_with_total(streams, "gzip_max_uncompr_total", 6000, "-GZIP-") == 2);
+    REQUIRE(count_with_total(streams, "gzip_max_uncompr_total", 6001, "-GZIP-64536\tpage1.third@example.com") == 1);
+
+    /* Each page has the whole limit: with pages of 4096 bytes, the first two of three such streams at the start
+     * of the second page are decompressed too. (They hold other addresses, because a buffer whose contents were
+     * seen before is skipped.) */
+    const auto pages = NamedTemporaryDirectory() / "pages.raw";
+    std::ofstream(pages, std::ios::binary) << streams + std::string(4096 - streams.size(), '\0') +
+                                                  three_streams("page2");
+    const auto email = decmpfs_e2e_email({"-S", "gzip_max_uncompr_total=6000", "-G", "4096"}, 256 * 1024 * 1024,
+                                         256 * 1024 * 1024, pages);
+    REQUIRE(requireFeature(email, "4096-GZIP-2000\tpage2.first@example.com"));
+    REQUIRE(count_lines(email, "-GZIP-2000\tpage2.second@example.com") == 1);
+    REQUIRE(count_lines(email, "-GZIP-") == 4);
+
+    /* So does each decompressed buffer: the first two streams inside a stream that alone decompresses to more
+     * than the limit are decompressed too */
+    REQUIRE(count_with_total(gzip_compress(streams + std::string(6000, ' ')), "gzip_max_uncompr_total", 6000,
+                             "-GZIP-") == 2);
+
+    /* A damaged stream counts too: this one decompresses to 3000 bytes and then fails its CRC check */
+    std::string damaged = gzip_compress(std::string(3000, ' '));
+    damaged[damaged.size() - 8] ^= 1;   // the CRC-32 in the trailer
+    const std::string input = damaged + gzip_compress(text(3000, "after.damaged@example.com"));
+    REQUIRE(count_with_total(input, "gzip_max_uncompr_total", 3000, "-GZIP-") == 0);
+    REQUIRE(count_with_total(input, "gzip_max_uncompr_total", 3001, "-GZIP-2000\tafter.damaged@example.com") == 1);
+
+    /* and back to the default, for the tests after */
+    REQUIRE(count_with_total(streams, "gzip_max_uncompr_total", 1073741824, "-GZIP-") == 3);
 }
 
 TEST_CASE("path-printer-stops-after-printing", "[path_printer]") {

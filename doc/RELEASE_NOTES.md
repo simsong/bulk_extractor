@@ -13,6 +13,11 @@ linked from the [historical source map](#historical-source-map).
 
 ## Unreleased
 
+- The `gzip` scanner stops decompressing new streams in a buffer once the
+  streams it decompressed there, damaged ones included, add up to 1 GiB
+  (`-S gzip_max_uncompr_total`). It counts decompressed bytes. The stream
+  that reaches the limit is still decompressed, up to
+  `gzip_max_uncompr_size`. Each recursive input buffer starts a fresh count.
 - The new `decmpfs` and `lzfse` scanners, on by default, decode the files
   that macOS stores compressed with LZVN or LZFSE (decmpfs types 7, 8, 11
   and 12) on HFS+ and APFS, and other LZFSE streams. They use Apple's
