@@ -20,6 +20,9 @@ linked from the [historical source map](#historical-source-map).
   as its automake 1.15.1 puts the dependency files of sources named with
   `$(BE20_API_DIR)` in the wrong folder (automake bug 13928), which stopped
   `make dist`.
+- The Debian package build passes `-Wno-error=date-time` to the tests too,
+  depends on `procps` (the `machine_stats` test runs `ps`), and checks the
+  installed program with `bulk_extractor -V`, as `-h` returns 1.
 - The `gzip` scanner stops decompressing new streams in a buffer once the
   streams it decompressed there, damaged ones included, add up to 1 GiB
   (`-S gzip_max_uncompr_total`). It counts decompressed bytes. The stream
