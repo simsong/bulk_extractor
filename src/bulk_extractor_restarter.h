@@ -83,7 +83,11 @@ public:
             while(getline(in,line) && !error){
                 if (!XML_Parse(parser, line.c_str(), line.size(), 0)) {
                     std::cout << "XML Error: " << XML_ErrorString(XML_GetErrorCode(parser))
+#if XML_MAJOR_VERSION > 2 || (XML_MAJOR_VERSION == 2 && XML_MINOR_VERSION >= 9)
+                              << " at line " << XML_GetCurrentLineNumber64(parser) << "\n";
+#else
                               << " at line " << XML_GetCurrentLineNumber(parser) << "\n";
+#endif
                     error = true;
                     break;
                 }

@@ -8,7 +8,7 @@ COPY . /src
 RUN ln -s README.md README \
     && sed -i 's/-DEVELOP//' configure.ac \
     && bash bootstrap.sh \
-    && CC=gcc-13 CXX=g++-13 ./configure --quiet --disable-libewf \
+    && CC=gcc-13 CXX=g++-13 ./configure --quiet --disable-libewf --disable-dependency-tracking \
     && make -C specfiles bulk_extractor.opensuse.spec \
     && make dist \
     && mkdir -p /build/SOURCES /build/SPECS /artifacts \
