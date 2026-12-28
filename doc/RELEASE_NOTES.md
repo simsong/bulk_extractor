@@ -13,6 +13,9 @@ linked from the [historical source map](#historical-source-map).
 
 ## Unreleased
 
+- The restarter calls `XML_GetCurrentLineNumber64` with expat 2.9.0 and
+  later, which deprecate `XML_GetCurrentLineNumber`. With `-Werror`, the
+  old call stopped the build of the Fedora package.
 - The `gzip` scanner stops decompressing new streams in a buffer once the
   streams it decompressed there, damaged ones included, add up to 1 GiB
   (`-S gzip_max_uncompr_total`). It counts decompressed bytes. The stream
